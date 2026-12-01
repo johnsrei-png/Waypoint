@@ -1,0 +1,294 @@
+// Waypoint — trip itinerary & planner (Supabase edition)
+(() => {
+'use strict';
+const cfg = window.WAYPOINT_CONFIG || {};
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const ICON = {
+  flight:['Flight','<path d="M2 13l20-6-6 13-3-5-5 3 1-4z" fill="currentColor"/>'],
+  stay:['Stay','<path d="M3 18V7M3 13h18v5M7 13V10h6a4 4 0 0 1 4 3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>'],
+  activity:['See & do','<path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8z" fill="currentColor"/>'],
+  food:['Food','<path d="M7 3v8M4 3v5a3 3 0 0 0 6 0V3M7 11v10M17 3c-2 2-3 5-3 8h3v10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'],
+  transit:['Transit','<rect x="5" y="3" width="14" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M5 11h14M8 21l2-4M16 21l-2-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'],
+  note:['Note','<path d="M5 4h14v12l-4 4H5z M15 20v-4h4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>']
+};
+const svg = t => `<svg viewBox="0 0 24 24" aria-hidden="true">${(ICON[t] || ICON.note)[1]}</svg>`;
+const pad = n => String(n).padStart(2, '0');
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const parse = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
+const today = () => iso(new Date());
+const daysOf = t => { const out = []; if (!t?.start || !t?.end) return out; let d = parse(t.start); const e = parse(t.end); while (d <= e && out.length < 120) { out.push(iso(d)); d.setDate(d.getDate()+1); } return out; };
+const fmt = (s, o) => parse(s).toLocaleDateString(undefined, o);
+const t12 = s => { if (!s) return ''; const [h,m] = s.split(':').map(Number); return `${(h%12)||12}${m ? ':'+pad(m) : ''}${h<12?'am':'pm'}`; };
+const money = (n, c) => `${c || ''}${Number(n).toLocaleString(undefined, {maximumFractionDigits:2})}`;
+
+const app = $('#app'), sync = $('#sync');
+
+if (!cfg.supabaseUrl || !cfg.supabaseAnonKey) {
+  app.innerHTML = `<div class="empty"><strong>Almost there</strong>Add your Supabase URL and anon key to <code>config.js</code>, then reload. See the README for the full setup.</div>`;
+  return;
+}
+if (!window.supabase) {
+  app.innerHTML = `<div class="empty"><strong>Couldn’t load</strong>Check your internet connection and reload.</div>`;
+  return;
+}
+const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+
+// ── State ──────────────────────────────────────────────────────────
+let me = null, trips = [], items = [], members = [], loaded = false;
+let curId = null, view = null, editing = null, undoFn = null, channel = null;
+try { curId = localStorage.getItem('wp.trip'); } catch (e) {}
+
+const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'' });
+const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at });
+const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done });
+
+const cur = () => trips.find(t => t.id === curId) || null;
+const isOwner = t => !!t && t.owner === me?.id;
+const canEdit = t => !!t && (isOwner(t) || members.some(m => m.trip_id === t.id && m.email === me?.email && m.role === 'editor'));
+const byTime = (a, b) => (a.start||'99') < (b.start||'99') ? -1 : (a.start||'99') > (b.start||'99') ? 1 : String(a.created).localeCompare(String(b.created));
+
+function toast(msg, undo) {
+  $('#toastT').textContent = msg; undoFn = undo || null; $('#toastU').hidden = !undo;
+  $('#toast').classList.add('on'); clearTimeout(toast.t);
+  toast.t = setTimeout(() => $('#toast').classList.remove('on'), undo ? 6000 : 2600);
+}
+$('#toastU').onclick = () => { $('#toast').classList.remove('on'); if (undoFn) undoFn(); };
+const fail = err => { console.error(err); toast('Couldn’t save: ' + (err?.message || 'check your connection')); };
+
+// ── Data ───────────────────────────────────────────────────────────
+async function load() {
+  const [t, i, m] = await Promise.all([
+    sb.from('trips').select('*'),
+    sb.from('items').select('*'),
+    sb.from('trip_members').select('*')
+  ]);
+  const err = t.error || i.error || m.error;
+  if (err) { sync.textContent = 'Couldn’t load trips: ' + err.message; if (!loaded) app.innerHTML = '<p class="status">Couldn’t load your trips. Pull to refresh or try again shortly.</p>'; return; }
+  trips = t.data.map(tripRow); items = i.data.map(itemRow); members = m.data;
+  loaded = true; render();
+  if ($('#tripScrim').classList.contains('open') && editing?.id && !$('#shareBox').contains(document.activeElement)) renderShare(trips.find(x => x.id === editing.id));
+}
+let reloadT; const reload = () => { clearTimeout(reloadT); reloadT = setTimeout(load, 250); };
+
+function subscribe() {
+  if (channel) sb.removeChannel(channel);
+  channel = sb.channel('waypoint-sync');
+  for (const table of ['trips','items','trip_members'])
+    channel.on('postgres_changes', { event:'*', schema:'public', table }, reload);
+  channel.subscribe(status => {
+    sync.textContent = status === 'SUBSCRIBED' ? 'Synced across your devices' : status === 'CLOSED' ? '' : 'Reconnecting…';
+    if (status === 'SUBSCRIBED') reload();
+  });
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && me) reload(); });
+
+// ── Auth ───────────────────────────────────────────────────────────
+function showSignIn(sent) {
+  ['#fab','#tripSel','#newTrip','#acct'].forEach(s => $(s).hidden = true);
+  sync.textContent = '';
+  if (sent) {
+    app.innerHTML = `<section class="welcome"><h1>Check your email</h1><p>We sent a sign-in link to <b>${esc(sent)}</b>. Open it on this device to get into Waypoint.</p><button class="ghost" id="back">Use a different email</button></section>`;
+    $('#back').onclick = () => showSignIn();
+    return;
+  }
+  app.innerHTML = `<section class="welcome"><h1>Where are you headed?</h1><p>Sign in to plan trips day by day and see them on every device.</p>
+    <form class="signin" id="signin"><label>Email<input type="email" name="email" required autocomplete="email" placeholder="you@example.com"></label><button class="primary" type="submit">Send sign-in link</button></form></section>`;
+  $('#signin').onsubmit = async e => {
+    e.preventDefault();
+    const email = e.target.email.value.trim().toLowerCase(); if (!email) return;
+    const btn = e.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Sending…';
+    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+    if (error) { btn.disabled = false; btn.textContent = 'Send sign-in link'; toast(error.message); return; }
+    showSignIn(email);
+  };
+}
+
+async function handleSession(session) {
+  if (!session) {
+    me = null; trips = []; items = []; members = []; loaded = false;
+    if (channel) { sb.removeChannel(channel); channel = null; }
+    showSignIn(); return;
+  }
+  if (me && me.id === session.user.id) return;
+  me = { id: session.user.id, email: (session.user.email || '').toLowerCase() };
+  $('#acct').hidden = false; $('#acct').textContent = (me.email[0] || '?').toUpperCase();
+  app.innerHTML = '<p class="status">Loading your trips…</p>';
+  await load(); subscribe();
+}
+// Don't await Supabase calls inside this callback (supabase-js guidance) — defer them.
+sb.auth.onAuthStateChange((_event, session) => setTimeout(() => handleSession(session), 0));
+
+$('#acct').onclick = () => { $('#acctEmail').textContent = 'Signed in as ' + (me?.email || ''); openSheet('#acctScrim'); };
+$('#signOut').onclick = async () => { closeSheets(); await sb.auth.signOut(); };
+
+// ── Render ─────────────────────────────────────────────────────────
+function render() {
+  if (!loaded || !me) return;
+  $('#tripSel').hidden = !trips.length; $('#newTrip').hidden = !trips.length;
+  if (!trips.length) {
+    $('#fab').hidden = true;
+    app.innerHTML = `<section class="welcome"><h1>Where are you headed?</h1><p>Make a trip, then add flights, stays, sights and meals to each day. Trips others share with you will show up here too.</p><button class="primary" id="firstTrip">Plan your first trip</button></section>`;
+    $('#firstTrip').onclick = () => openTrip();
+    return;
+  }
+  if (!cur()) curId = [...trips].sort((a,b) => (a.start||'').localeCompare(b.start||''))[0].id;
+  try { localStorage.setItem('wp.trip', curId); } catch (e) {}
+  const t = cur(), w = canEdit(t), days = daysOf(t), its = items.filter(i => i.trip === curId), td = today();
+  $('#tripSel').innerHTML = trips.map(x => `<option value="${esc(x.id)}"${x.id === curId ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+  if (!view || (view !== 'all' && view !== 'ideas' && !days.includes(view))) view = days.includes(td) ? td : 'all';
+  $('#fab').hidden = !w;
+
+  let count = '';
+  if (td < t.start) { const n = Math.round((parse(t.start) - parse(td)) / 864e5); count = `<span class="pill">${n} day${n == 1 ? '' : 's'} to go</span>`; }
+  else if (td <= t.end) count = `<span class="pill">Day ${days.indexOf(td)+1} of ${days.length}</span>`;
+  const cost = its.reduce((s, i) => s + (parseFloat(i.cost) || 0), 0);
+  const sched = its.filter(i => i.day).length, ideas = its.filter(i => !i.day).length;
+  const shared = members.filter(m => m.trip_id === t.id).length;
+  const role = isOwner(t) ? (shared ? `<span class="badge">Shared with ${shared}</span>` : '') : `<span class="badge">${w ? 'Shared · can edit' : 'Shared · view only'}</span>`;
+
+  const chip = (id, top, big, dot, cls='') => `<button class="chip${view === id ? ' on' : ''}${cls}" data-v="${esc(id)}"><small>${top}</small><strong>${big}</strong>${dot ? '<i></i>' : ''}</button>`;
+  const strip = chip('all','Whole','trip',0) + days.map(d => chip(d, fmt(d,{weekday:'short'}), fmt(d,{day:'numeric'}), its.some(i => i.day === d), d === td ? ' today' : '')).join('') + chip('ideas','Ideas',ideas,0);
+
+  let body = '';
+  if (view === 'all') body = days.map(d => dayBlock(d, its.filter(i => i.day === d).sort(byTime), td, true, w)).join('');
+  else if (view === 'ideas') { const l = its.filter(i => !i.day).sort(byTime); body = `<h2>Ideas <span>Not on a day yet. Tap one to schedule it.</span></h2>` + (l.length ? `<ol class="tl">${l.map(card).join('')}</ol>` : emptyBox('No ideas saved', 'Park places you might visit here, then move them onto a day.', w ? '' : undefined)); }
+  else body = dayBlock(view, its.filter(i => i.day === view).sort(byTime), td, false, w);
+
+  app.innerHTML = `<section class="hero"><h1>${esc(t.name)}</h1><div class="meta">${t.place ? `<span><b>${esc(t.place)}</b></span>` : ''}<span>${fmt(t.start,{month:'short',day:'numeric'})} – ${fmt(t.end,{month:'short',day:'numeric',year:'numeric'})}</span><span>${sched} planned · ${ideas} ideas</span>${cost ? `<span>Est. <b>${esc(money(cost, t.cur))}</b></span>` : ''}${count}${role}${w ? '<button class="ghost" id="editTrip" style="min-height:32px;padding:0 10px">' + (isOwner(t) ? 'Edit & share' : 'Edit trip') + '</button>' : ''}</div></section><nav class="days" aria-label="Days">${strip}</nav>${body}`;
+
+  app.querySelectorAll('.chip').forEach(b => b.onclick = () => { view = b.dataset.v; render(); window.scrollTo({top:0}); });
+  app.querySelectorAll('.card').forEach(b => b.onclick = e => { if (e.target.closest('a')) return; openItem(items.find(i => i.id === b.dataset.id)); });
+  app.querySelectorAll('[data-add]').forEach(b => b.onclick = e => { e.preventDefault(); openItem(null, b.dataset.add); });
+  const et = $('#editTrip'); if (et) et.onclick = () => openTrip(t);
+  const on = app.querySelector('.chip.on'); if (on) on.scrollIntoView({ inline:'center', block:'nearest' });
+}
+function emptyBox(h, p, d) { return `<div class="empty"><strong>${h}</strong>${p}${d !== undefined ? `<div style="margin-top:12px"><button class="ghost" data-add="${esc(d)}">+ Add something</button></div>` : ''}</div>`; }
+function dayBlock(d, l, td, compact, w) {
+  const head = `<h2>${fmt(d,{weekday:'long'})} <span>${fmt(d,{month:'long',day:'numeric'})}${d === td ? ' · Today' : ''}</span></h2>`;
+  if (!l.length) return head + (compact ? `<p class="tag" style="margin:4px 0 0">Nothing planned${w ? ` · <a href="#" data-add="${esc(d)}" style="color:var(--blue)">add</a>` : ''}</p>` : emptyBox('A free day', 'Nothing planned yet.', w ? d : undefined));
+  let html = '', nowDone = d !== td; const n = new Date(), nowT = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
+  for (const i of l) { if (!nowDone && i.start && i.start > nowT) { html += `<li class="now" aria-label="Now"><b>Now</b><i></i></li>`; nowDone = true; } html += card(i); }
+  return head + `<ol class="tl">${html}</ol>`;
+}
+function card(i) {
+  const tp = ICON[i.type] ? i.type : 'note', t = cur();
+  const map = i.place ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.place)}" target="_blank" rel="noopener">${esc(i.place)}</a>` : '';
+  const link = /^https:\/\//.test(i.link || '') ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Open link</a>` : '';
+  return `<li class="it ${tp}${i.done ? ' done' : ''}"><div class="time">${i.start ? esc(t12(i.start)) : '<small>Any<br>time</small>'}${i.end ? `<small>to ${esc(t12(i.end))}</small>` : ''}</div><div class="dot">${svg(tp)}</div><button class="card" data-id="${esc(i.id)}"><h3>${esc(i.title)}</h3>${i.notes ? `<p>${esc(i.notes)}</p>` : ''}<div class="tags">${map}${i.conf ? `<span class="tag">Conf. ${esc(i.conf)}</span>` : ''}${parseFloat(i.cost) ? `<span class="tag">${esc(money(parseFloat(i.cost), t?.cur))}</span>` : ''}${link}</div></button></li>`;
+}
+
+// ── Sheets ─────────────────────────────────────────────────────────
+function openSheet(id) { $(id).classList.add('open'); setTimeout(() => $(id).querySelector('input:not([type=radio]):not(:disabled),select:not(:disabled)')?.focus(), 60); }
+function closeSheets() { document.querySelectorAll('.scrim').forEach(s => s.classList.remove('open')); }
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = closeSheets);
+document.querySelectorAll('.scrim').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); });
+$('#typePick').innerHTML = Object.entries(ICON).map(([k,[l]]) => `<label><input type="radio" name="type" value="${k}">${svg(k)}${l}</label>`).join('');
+
+function openItem(i, day) {
+  const t = cur(), w = canEdit(t);
+  if (!w && !i) return;
+  editing = i || null; const f = $('#itemForm');
+  $('#itemH').textContent = i ? (w ? 'Edit plan' : 'Plan details') : 'Add to itinerary';
+  $('#daySel').innerHTML = '<option value="">Ideas (no day yet)</option>' + daysOf(t).map(d => `<option value="${d}">${fmt(d,{weekday:'short',month:'short',day:'numeric'})}</option>`).join('');
+  const v = i || { type:'activity', day: day ?? ((view === 'all' || view === 'ideas') ? '' : view) };
+  for (const k of ['title','start','end','place','conf','cost','link','notes']) f[k].value = v[k] ?? '';
+  f.day.value = v.day ?? ''; f.done.checked = !!v.done;
+  f.querySelector(`input[name=type][value="${ICON[v.type] ? v.type : 'note'}"]`).checked = true;
+  $('#delItem').hidden = !i || !w;
+  f.querySelector('[type=submit]').hidden = !w;
+  [...f.elements].forEach(el => { if (!el.hasAttribute('data-close')) el.disabled = !w; });
+  openSheet('#itemScrim');
+}
+$('#fab').onclick = () => openItem(null);
+
+$('#itemForm').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target;
+  const i = { trip:curId, type:f.type.value, title:f.title.value.trim(), day:f.day.value, start:f.start.value, end:f.end.value, place:f.place.value.trim(), conf:f.conf.value.trim(), cost:f.cost.value.replace(/[^0-9.]/g,''), link:f.link.value.trim(), notes:f.notes.value.trim(), done:f.done.checked };
+  if (!i.title) return;
+  const was = editing; closeSheets();
+  const q = was ? sb.from('items').update(itemToRow(i)).eq('id', was.id) : sb.from('items').insert(itemToRow(i));
+  const { error } = await q;
+  if (error) return fail(error);
+  toast(was ? 'Saved' : 'Added to ' + (i.day ? fmt(i.day,{weekday:'short',month:'short',day:'numeric'}) : 'Ideas'));
+  reload();
+};
+$('#delItem').onclick = async () => {
+  const old = editing; if (!old) return; closeSheets();
+  const { error } = await sb.from('items').delete().eq('id', old.id);
+  if (error) return fail(error);
+  reload();
+  toast(`Deleted “${old.title}”`, async () => {
+    const { error } = await sb.from('items').insert({ id: old.id, ...itemToRow(old) });
+    if (error) fail(error); else reload();
+  });
+};
+
+function openTrip(t) {
+  const f = $('#tripForm'); editing = t || null;
+  $('#tripH').textContent = t ? 'Edit trip' : 'New trip';
+  f.name.value = t?.name || ''; f.place.value = t?.place || ''; f.start.value = t?.start || ''; f.end.value = t?.end || ''; f.cur.value = t ? t.cur : '£';
+  $('#delTrip').hidden = !t || !isOwner(t);
+  renderShare(t);
+  openSheet('#tripScrim');
+}
+$('#newTrip').onclick = () => openTrip();
+
+$('#tripForm').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target; let s = f.start.value, en = f.end.value; if (en < s) [s, en] = [en, s];
+  const row = { name:f.name.value.trim(), place:f.place.value.trim() || null, start_date:s, end_date:en, cur:f.cur.value.trim() };
+  const was = editing; closeSheets();
+  if (was) {
+    const { error } = await sb.from('trips').update(row).eq('id', was.id);
+    if (error) return fail(error);
+    toast('Trip updated');
+  } else {
+    const { data, error } = await sb.from('trips').insert(row).select().single();
+    if (error) return fail(error);
+    curId = data.id; view = null; toast('Trip created');
+  }
+  reload();
+};
+$('#delTrip').onclick = async () => {
+  const t = editing, btn = $('#delTrip'); if (!t) return;
+  if (btn.dataset.sure !== '1') { btn.dataset.sure = '1'; btn.textContent = 'Tap again to delete everything'; setTimeout(() => { btn.dataset.sure = ''; btn.textContent = 'Delete trip'; }, 4000); return; }
+  btn.dataset.sure = ''; btn.textContent = 'Delete trip'; closeSheets();
+  const { error } = await sb.from('trips').delete().eq('id', t.id);   // items & shares cascade
+  if (error) return fail(error);
+  curId = null; view = null; toast('Trip deleted'); reload();
+};
+$('#tripSel').onchange = e => { curId = e.target.value; view = null; render(); };
+
+// ── Sharing (trip owner only) ──────────────────────────────────────
+function renderShare(t) {
+  const box = $('#shareBox');
+  if (!t || !isOwner(t)) { box.hidden = true; box.innerHTML = ''; return; }
+  const list = members.filter(m => m.trip_id === t.id).sort((a,b) => a.email.localeCompare(b.email));
+  box.hidden = false;
+  box.innerHTML = `<h3>Share this trip</h3><p class="tag" style="margin:0">People sign in with this email to see the trip. Editors can add and change plans.</p>
+    ${list.map(m => `<div class="mem"><span>${esc(m.email)}</span><select data-role="${esc(m.email)}" aria-label="Access for ${esc(m.email)}"><option value="viewer"${m.role === 'viewer' ? ' selected' : ''}>Can view</option><option value="editor"${m.role === 'editor' ? ' selected' : ''}>Can edit</option></select><button class="ghost" type="button" data-rm="${esc(m.email)}">Remove</button></div>`).join('')}
+    <form class="addmem" id="addMem"><input type="email" name="email" required placeholder="friend@example.com" aria-label="Email to share with"><select name="role" aria-label="Access"><option value="viewer">Can view</option><option value="editor">Can edit</option></select><button class="primary" type="submit">Share</button></form>`;
+  box.querySelectorAll('[data-role]').forEach(s => s.onchange = async () => {
+    const { error } = await sb.from('trip_members').update({ role: s.value }).eq('trip_id', t.id).eq('email', s.dataset.role);
+    if (error) fail(error); else { toast('Access updated'); reload(); }
+  });
+  box.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
+    const { error } = await sb.from('trip_members').delete().eq('trip_id', t.id).eq('email', b.dataset.rm);
+    if (error) fail(error); else { toast('Removed ' + b.dataset.rm); reload(); }
+  });
+  $('#addMem').onsubmit = async e => {
+    e.preventDefault();
+    const email = e.target.email.value.trim().toLowerCase(), role = e.target.role.value;
+    if (!email || email === me.email) return;
+    const { error } = await sb.from('trip_members').upsert({ trip_id: t.id, email, role });
+    if (error) return fail(error);
+    toast('Shared with ' + email); reload();
+  };
+}
+
+setInterval(() => { if (me && view === today() && !document.querySelector('.scrim.open')) render(); }, 60000);
+})();

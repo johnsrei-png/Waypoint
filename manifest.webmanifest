@@ -1,0 +1,12 @@
+{
+  "name": "Waypoint",
+  "short_name": "Waypoint",
+  "description": "Trip itinerary and planner",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#dc241f",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
