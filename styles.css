@@ -530,3 +530,12 @@ body.ovopen{overflow:hidden}
 .lbcap[readonly]{border-color:transparent;background:transparent}
 .lbcap::placeholder{color:rgb(255 255 255/.5)}
 @media(max-width:700px){.agrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}.aph{border-radius:4px}.lbstage{padding:0}.lbnav{display:none}.lbbtn{min-height:36px;padding:0 10px;font-size:13px}#albumAdd .lbl{display:none}}
+
+/* new-photo notifications */
+.link-stat{position:relative}
+.newbadge{position:absolute;top:-9px;right:-6px;background:#fff;color:var(--red);font-style:normal;font-weight:700;font-size:12px;border-radius:999px;padding:2px 8px;box-shadow:0 2px 8px rgb(0 0 0/.25);white-space:nowrap;animation:pop .35s ease-out}
+.stat.hasnew{border-color:#fff;background:rgb(255 255 255/.2)}
+@keyframes pop{from{transform:scale(.6);opacity:0}}
+.aph.isnew{box-shadow:0 0 0 3px var(--red)}
+.newtag{position:absolute;top:6px;left:6px;background:var(--red);color:#fff;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;z-index:1}
+@media(prefers-reduced-motion:reduce){.newbadge{animation:none}}

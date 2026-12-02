@@ -99,10 +99,10 @@ function slotPos(day, start, exceptId) {
   return p(l[l.length-1]) + 1;
 }
 
-function toast(msg, undo) {
-  $('#toastT').textContent = msg; undoFn = undo || null; $('#toastU').hidden = !undo;
+function toast(msg, undo, label = 'Undo', ms) {
+  $('#toastT').textContent = msg; undoFn = undo || null; $('#toastU').hidden = !undo; $('#toastU').textContent = label;
   $('#toast').classList.add('on'); clearTimeout(toast.t);
-  toast.t = setTimeout(() => $('#toast').classList.remove('on'), undo ? 6000 : 2600);
+  toast.t = setTimeout(() => $('#toast').classList.remove('on'), ms || (undo ? 6000 : 2600));
 }
 $('#toastU').onclick = () => { $('#toast').classList.remove('on'); if (undoFn) undoFn(); };
 const fail = err => { console.error(err); toast('Couldn’t save: ' + (err?.message || 'check your connection')); };
@@ -121,7 +121,11 @@ async function load() {
   const bk = await sb.from('bookings').select('*');
   bookings = bk.error ? [] : bk.data.map(bookRow); bookingsReady = !bk.error;
   const al = await sb.from('trip_photos').select('*');
-  album = al.error ? [] : al.data; albumReady = !al.error;
+  const before = new Set(album.map(p => p.id)), firstLoad = !albumLoaded;
+  album = al.error ? [] : al.data; albumReady = !al.error; albumLoaded = true;
+  const seenQ = await sb.from('album_seen').select('trip_id,seen_at');
+  if (!seenQ.error) { seenDb = true; for (const r of seenQ.data) albumSeen[r.trip_id] = r.seen_at; }
+  if (!firstLoad) announcePhotos(album.filter(p => !before.has(p.id) && p.user_id !== me.id));
   loaded = true; render();
   if ($('#paxScrim').classList.contains('open') && editing?.id && !$('#shareBox').contains(document.activeElement) && !$('#inviteBox')) renderShare(trips.find(x => x.id === editing.id));
 }
@@ -130,7 +134,7 @@ let reloadT; const reload = () => { clearTimeout(reloadT); reloadT = setTimeout(
 function subscribe() {
   if (channel) sb.removeChannel(channel);
   channel = sb.channel('waypoint-sync');
-  for (const table of ['trips','items','trip_members','profiles','bookings','trip_photos'])
+  for (const table of ['trips','items','trip_members','profiles','bookings','trip_photos','album_seen'])
     channel.on('postgres_changes', { event:'*', schema:'public', table }, reload);
   channel.subscribe(status => {
     sync.textContent = status === 'SUBSCRIBED' ? 'Synced across your devices' : status === 'CLOSED' ? '' : 'Reconnecting…';
@@ -267,7 +271,7 @@ function render() {
   const shared = members.filter(m => m.trip_id === t.id).length;
   const role = isOwner(t) ? '' : `<span class="badge">${w ? 'Passenger · can edit' : 'Passenger · view only'}</span>`;
   const stat = (big, small, cls='') => `<div class="stat${cls}"><b>${esc(big)}</b><span>${esc(small)}</span></div>`;
-  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statAlbum" aria-label="Trip photo album"><b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
+  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat${unreadPhotos(t).length ? ' hasnew' : ''}" id="statAlbum" aria-label="Trip photo album${unreadPhotos(t).length ? ', ' + unreadPhotos(t).length + ' new' : ''}">${unreadPhotos(t).length ? `<i class="newbadge">${unreadPhotos(t).length} new</i>` : ''}<b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
   const nDay = d => its.filter(i => i.day === d).length;
 
   // ── Day navigation: chips on phones, sidebar on wide screens ──
@@ -845,7 +849,7 @@ $('#delBook').onclick = async () => {
 
 // ── Trip album: everyone on the trip adds photos; each shows who took it ──
 // private bucket "album": <trip id>/<user id>/<photo>.jpg (+ _t.jpg thumbnail)
-let album = [], albumReady = false, albumWho = 'all', lightIdx = -1, lightList = [], slideTimer = null;
+let album = [], albumReady = false, albumLoaded = false, albumSeen = {}, seenDb = false, albumNewIds = new Set(), albumWho = 'all', lightIdx = -1, lightList = [], slideTimer = null;
 const pkey = uid => (profById(uid)?.email || (uid === me?.id ? me.email : '') || uid).toLowerCase();
 const personName = uid => profById(uid)?.full_name || (uid === me?.id ? me.name : '') || 'A passenger';
 async function photoTakenAt(file) {             // EXIF DateTimeOriginal if present, else the file's date
@@ -857,7 +861,38 @@ async function photoTakenAt(file) {             // EXIF DateTimeOriginal if pres
   } catch (e) {}
   return new Date(file.lastModified || Date.now());
 }
-function openAlbum() { $('#albumOv').hidden = false; document.body.classList.add('ovopen'); renderAlbum(); }
+// ── New-photo notifications ──
+try { Object.assign(albumSeen, JSON.parse(localStorage.getItem('wp.albumSeen') || '{}')); } catch (e) {}
+function unreadPhotos(t) {
+  if (!t || !me) return [];
+  const seen = albumSeen[t.id] || '';
+  return album.filter(p => p.trip_id === t.id && p.user_id !== me.id && String(p.created_at) > seen);
+}
+async function markAlbumSeen(t) {
+  const mine = album.filter(p => p.trip_id === t.id);
+  if (!mine.length) return;
+  const latest = mine.map(p => String(p.created_at)).sort().pop();     // server time of the newest photo, so clocks can't drift
+  if ((albumSeen[t.id] || '') >= latest) return;
+  albumSeen[t.id] = latest;
+  try { localStorage.setItem('wp.albumSeen', JSON.stringify(albumSeen)); } catch (e) {}
+  if (seenDb) await sb.from('album_seen').upsert({ user_id: me.id, trip_id: t.id, seen_at: latest });
+  render();
+}
+function announcePhotos(fresh) {
+  if (!fresh.length) return;
+  const byTrip = {};
+  for (const p of fresh) ((byTrip[p.trip_id] = byTrip[p.trip_id] || {})[p.user_id] = (byTrip[p.trip_id][p.user_id] || 0) + 1);
+  const [tripId, who] = Object.entries(byTrip)[0], names = Object.entries(who);
+  const tr = trips.find(x => x.id === tripId), total = fresh.filter(p => p.trip_id === tripId).length;
+  const msg = names.length === 1 ? `${personName(names[0][0]).split(' ')[0]} added ${names[0][1]} photo${names[0][1] == 1 ? '' : 's'}` : `${total} new photos from ${names.length} people`;
+  const where = tripId === curId ? ' to the album' : ` to ${tr?.name || 'a trip'}`;
+  if (!$('#albumOv').hidden && tripId === curId) { fresh.forEach(p => albumNewIds.add(p.id)); markAlbumSeen(tr); }
+  toast(msg + where, () => { if (tripId !== curId) { curId = tripId; view = null; render(); } openAlbum(); }, 'View', 9000);
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+    try { new Notification('Waypoint', { body: msg + where, icon: 'icon.svg', tag: 'album-' + tripId }); } catch (e) {}
+  }
+}
+function openAlbum() { const t = cur(); albumNewIds = new Set(unreadPhotos(t).map(p => p.id)); $('#albumOv').hidden = false; document.body.classList.add('ovopen'); renderAlbum(); markAlbumSeen(t); }
 function closeAlbum() { stopSlides(); $('#albumOv').hidden = true; if ($('#plansOv').hidden && $('#bookOv').hidden) document.body.classList.remove('ovopen'); }
 $('#albumOv').addEventListener('click', e => { if (e.target.id === 'albumOv' || e.target.closest('[data-closeal]')) closeAlbum(); });
 function albumFor(t) {
@@ -878,7 +913,7 @@ async function renderAlbum() {
   for (const [k, p] of list.entries()) { const d = p.day && (days.includes(p.day) ? p.day : 'other') || 'other'; (groups[d] = groups[d] || []).push([k, p]); }
   const order = [...days.filter(d => groups[d]), ...(groups.other ? ['other'] : [])];
   box.innerHTML = chips + (list.length ? order.map(d => `<section class="aday"><h3>${d === 'other' ? 'Before & after the trip' : `${fmt(d, {weekday:'long', month:'long', day:'numeric'})}${t.titles?.[d] ? ` <span>${esc(t.titles[d])}</span>` : ''}`}<em>${groups[d].length}</em></h3>
-      <div class="agrid">${groups[d].map(([k, p]) => `<button class="aph" data-k="${k}" aria-label="Photo by ${esc(personName(p.user_id))}"><span class="aimg" data-th="${esc(p.thumb || p.path)}"></span>${avatar(personName(p.user_id), pkey(p.user_id), ' sm by')}${p.caption ? `<span class="acap">${esc(p.caption)}</span>` : ''}</button>`).join('')}</div></section>`).join('')
+      <div class="agrid">${groups[d].map(([k, p]) => `<button class="aph${albumNewIds.has(p.id) ? ' isnew' : ''}" data-k="${k}" aria-label="Photo by ${esc(personName(p.user_id))}"><span class="aimg" data-th="${esc(p.thumb || p.path)}"></span>${albumNewIds.has(p.id) ? '<span class="newtag">New</span>' : ''}${avatar(personName(p.user_id), pkey(p.user_id), ' sm by')}${p.caption ? `<span class="acap">${esc(p.caption)}</span>` : ''}</button>`).join('')}</div></section>`).join('')
     : `<div class="empty"><strong>No photos yet</strong>Everyone on the trip can add photos here. Each one shows who took it, and they’re grouped by the day they were taken.</div>`);
   box.querySelectorAll('[data-who]').forEach(b => b.onclick = () => { albumWho = b.dataset.who; renderAlbum(); });
   box.querySelectorAll('.aph').forEach(b => b.onclick = () => openLight(+b.dataset.k));
