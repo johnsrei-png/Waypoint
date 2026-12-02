@@ -361,3 +361,38 @@ body.dragging .cev{pointer-events:none}
 .cany{max-height:126px;overflow-y:auto;overscroll-behavior:contain;box-shadow:0 1px 0 var(--line)}
 .cchip{flex:none}
 @media(max-width:560px){.vsw button{padding:0 7px}select.trip{min-width:96px}}
+
+/* calendar sizing: percentages inside a column of height --colh */
+.cal{--gut:56px;--minc:70px}
+.ccol,.cgut{position:relative;height:var(--colh)}
+.cgut{position:sticky}
+.calhead{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.calseg{min-width:230px}
+.layout.wide{padding-top:20px}
+.cev.tiny .ct{display:none}
+.cal.fit{--gut:46px;max-height:none}
+.cal.fit .chead{padding:8px 6px;height:52px}
+.cal.fit .ccorner{height:52px}
+.cal.fit .canylbl,.cal.fit .cany{top:52px}
+.cal.fit .chead b{font-size:14px}
+.cal.fit .chead span{font-size:11px}
+.cal.fit .cany{max-height:84px;padding:4px;gap:3px}
+.cal.fit .cchip{font-size:11px;padding:2px 5px;gap:4px}
+.cal.fit .cchip svg{width:11px;height:11px}
+.cal.fit .canylbl{font-size:11px;padding:6px 4px}
+.cal.fit .cev{padding:2px 5px;font-size:11.5px;border-radius:7px}
+.cal.fit .cev .ct{font-size:10.5px}
+.cal.fit .cev .cn svg{width:11px;height:11px}
+.cal.fit .cgut span{font-size:11px;right:5px}
+.cal.fit .cev.short{gap:4px}
+@media(max-width:700px){.cal.fit{--minc:84px}}
+@media(max-width:560px){.cgrid{grid-template-columns:var(--gut) repeat(var(--days),150px)!important}.cal.fit .cgrid{grid-template-columns:var(--gut) repeat(var(--days),84px)!important}.calseg{min-width:0;width:100%}}
+
+.cev.short .ct{flex:none}
+.cev.short .cn{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.cev.short .cn svg{display:inline-block;vertical-align:-1px;margin:0 3px 0 0}
+.cal.fit .cev.short .ct{font-size:10px}
+.calseg{border:1px solid var(--line)}
+.layout.wide{padding-bottom:16px}
+body.calmode #sync{display:none}
+body.calmode .fab{bottom:16px}

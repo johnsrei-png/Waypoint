@@ -250,6 +250,7 @@ function render() {
   $('#tripSel').innerHTML = trips.map(x => `<option value="${esc(x.id)}"${x.id === curId ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
   if (!view || (view !== 'all' && view !== 'ideas' && view !== 'map' && view !== 'cal' && !days.includes(view))) view = days.includes(td) ? td : 'all';
   $('#fab').hidden = !w;
+  document.body.classList.toggle('calmode', view === 'cal');
   $('#vsw').querySelectorAll('[data-vw]').forEach(b => { const on = b.dataset.vw === (view === 'map' ? 'map' : view === 'cal' ? 'cal' : 'list'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
 
   // ── Header stats ──
@@ -286,11 +287,11 @@ function render() {
   else body = dayBlock(view, its.filter(i => i.day === view).sort(byPos), td, false, w);
 
   const route = `<svg class="route" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true"><path d="M10 140 C 180 10, 420 10, 590 120" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="2 10" stroke-linecap="round"/><circle cx="10" cy="140" r="6" fill="currentColor"/><circle cx="590" cy="120" r="9" fill="none" stroke="currentColor" stroke-width="3"/></svg>`;
-  app.innerHTML = `<section class="hero">${route}<div class="in hero-in">
+  app.innerHTML = (view === 'cal' ? '' : `<section class="hero">${route}<div class="in hero-in">
       <div class="htxt">${t.place ? `<p class="where"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/><circle cx="12" cy="9" r="2.6" fill="var(--hero)"/></svg>${esc(t.place)}</p>` : ''}<h1>${esc(t.name)}</h1>
         <p class="when">${fmt(t.start,{weekday:'short',month:'long',day:'numeric'})} – ${fmt(t.end,{weekday:'short',month:'long',day:'numeric',year:'numeric'})}</p>
         <div class="hacts">${w ? `<button class="hbtn" id="editTrip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Trip settings</button>` : ''}${role}</div>${paxStrip(t)}</div>
-      <div class="stats">${stats}</div></div></section>
+      <div class="stats">${stats}</div></div></section>`) + `
     <nav class="days${view === 'cal' ? ' hide' : ''}" aria-label="Days"><div class="in days-in">${strip}</div></nav>
     <div class="in layout${view === 'cal' ? ' wide' : ''}"><aside class="side" aria-label="Days">${side}</aside><div class="mainc">${body}</div></div>`;
 
@@ -433,48 +434,67 @@ function layoutDay(evs) {                       // side-by-side columns for over
   for (const e of evs) { if (e.s >= end && group.length) flush(); group.push(e); end = Math.max(end, e.e); }
   flush(); return evs;
 }
+let calFit = (() => { try { return localStorage.getItem('wp.calfit') !== '0'; } catch (e) { return true; } })();
 function calView(t, days, its, w) {
   const timed = its.filter(i => i.day && i.start);
-  const [lo, hi] = calRange(timed), H = (hi - lo) / 60 * HH, td = today();
+  const [lo, hi] = calRange(timed), span = hi - lo, td = today();
+  const estHH = calFit ? Math.max(22, (window.innerHeight - 330) / (span / 60)) : HH;   // only used to pick compact cards
+  const pct = m => `${(m - lo) / span * 100}%`;
   const hours = []; for (let m = lo; m < hi; m += 60) hours.push(m);
   const head = days.map(d => `<div class="chead${d === td ? ' today' : ''}" data-day="${esc(d)}"><b>${fmt(d,{weekday:'short'})} ${fmt(d,{day:'numeric'})}</b><span>${esc(t.titles?.[d] || '')}</span></div>`).join('');
-  const any = days.map(d => `<div class="cany" data-day="${esc(d)}">${its.filter(i => i.day === d && !i.start).sort(byPos).map(i => `<div class="cchip${w ? ' dr' : ''}" data-id="${esc(i.id)}" style="${tcol(i.type)}">${svg(i.type)}<span>${esc(i.title)}</span></div>`).join('')}</div>`).join('');
+  const any = days.map(d => `<div class="cany" data-day="${esc(d)}">${its.filter(i => i.day === d && !i.start).sort(byPos).map(i => `<div class="cchip${w ? ' dr' : ''}" data-id="${esc(i.id)}" style="${tcol(i.type)}" title="${esc(i.title)}">${svg(i.type)}<span>${esc(i.title)}</span></div>`).join('')}</div>`).join('');
   const cols = days.map(d => {
     const evs = layoutDay(timed.filter(i => i.day === d).map(i => { const s = toMin(i.start), e0 = toMin(i.end); const e = e0 != null && e0 > s ? e0 : s + 60; return { i, s, e, open: e0 == null || e0 <= s }; }));
-    return `<div class="ccol${d === td ? ' today' : ''}" data-day="${esc(d)}" style="height:${H}px">${evs.map(({ i, s, e, col, n, open }) => {
-      const top = (s - lo) / 60 * HH, ht = Math.max((e - s) / 60 * HH, 24), short = ht < 44;
-      return `<div class="cev${w ? ' dr' : ''}${short ? ' short' : ''}${i.done ? ' done' : ''}" data-id="${esc(i.id)}" style="${tcol(i.type)};top:${top}px;height:${ht - 2}px;left:calc(${col} * 100% / ${n} + 2px);width:calc(100% / ${n} - 4px)">
-        <span class="ct">${esc(t12(i.start))}${open ? '' : '–' + esc(t12(i.end))}</span><span class="cn">${svg(i.type)}${esc(i.title)}</span>${w ? '<span class="rz" aria-hidden="true"></span>' : ''}</div>`; }).join('')}</div>`;
+    return `<div class="ccol${d === td ? ' today' : ''}" data-day="${esc(d)}">${evs.map(({ i, s, e, col, n, open }) => {
+      const pxH = (e - s) / 60 * estHH, short = pxH < 44, tiny = pxH < 26;
+      return `<div class="cev${w ? ' dr' : ''}${short ? ' short' : ''}${tiny ? ' tiny' : ''}${i.done ? ' done' : ''}" data-id="${esc(i.id)}" title="${esc(t12(i.start) + (open ? '' : '–' + t12(i.end)) + ' · ' + i.title)}" style="${tcol(i.type)};top:${pct(s)};height:calc(${(e - s) / span * 100}% - 2px);left:calc(${col} * 100% / ${n} + 2px);width:calc(100% / ${n} - 4px)">
+        <span class="ct">${esc(t12(i.start))}${open || short ? '' : '–' + esc(t12(i.end))}</span><span class="cn">${svg(i.type)}${esc(i.title)}</span>${w ? '<span class="rz" aria-hidden="true"></span>' : ''}</div>`; }).join('')}</div>`;
   }).join('');
-  const nowLine = days.includes(td) ? (() => { const n = new Date(), m = n.getHours() * 60 + n.getMinutes(); return m >= lo && m <= hi ? m : null; })() : null;
-  return `<div class="calhead"><div class="dh"><h2>Calendar</h2><p class="dtitle">${w ? 'Drag a plan to move it, drag its bottom edge to change its length, or tap it to open. On a phone, press and hold to drag.' : 'Tap a plan to see its details.'}</p></div></div>
-    <div class="cal" id="cal" style="--days:${days.length};--hh:${HH}px">
-      <div class="cgrid" style="grid-template-columns:56px repeat(${days.length}, minmax(168px, 1fr))">
+  let nowCss = '';
+  if (days.includes(td)) { const n = new Date(), m = n.getHours() * 60 + n.getMinutes(); if (m >= lo && m <= hi) nowCss = `<style>.ccol.today::after{top:${pct(m)}}</style>`; }
+  const colsCss = calFit ? `repeat(${days.length}, minmax(var(--minc), 1fr))` : `repeat(${days.length}, minmax(168px, 1fr))`;
+  return `<div class="calhead"><div class="dh"><h2>Calendar</h2><p class="dtitle">${w ? 'Drag to move · drag the bottom edge to resize · tap to open' : 'Tap a plan to see its details'}</p></div>
+      <div class="seg calseg" role="group" aria-label="Calendar size"><button type="button" data-fit="1" class="${calFit ? 'on' : ''}">Fit to screen</button><button type="button" data-fit="0" class="${calFit ? '' : 'on'}">Scroll</button></div></div>
+    <div class="cal${calFit ? ' fit' : ''}" id="cal" style="--days:${days.length};--hh:${HH}px;--colh:${span / 60 * HH}px">
+      <div class="cgrid" style="grid-template-columns:var(--gut) ${colsCss}">
         <div class="ccorner"></div>${head}
         <div class="canylbl">Any time</div>${any}
-        <div class="cgut" style="height:${H}px">${hours.map(m => `<span style="top:${(m - lo) / 60 * HH}px">${t12(toHHMM(m)).replace(':00', '')}</span>`).join('')}</div>${cols}
+        <div class="cgut">${hours.map(m => `<span style="top:${pct(m)}">${t12(toHHMM(m)).replace(':00', '')}</span>`).join('')}</div>${cols}
       </div>
-    </div>`
-    + (nowLine != null ? `<style>.ccol.today::after{top:${(nowLine - lo) / 60 * HH}px}</style>` : '')
-    + `<script type="application/json" id="calmeta">${JSON.stringify({ lo, hi })}</script>`;
+    </div>${nowCss}<script type="application/json" id="calmeta">${JSON.stringify({ lo, hi })}</script>`;
 }
+function sizeCal() {
+  const cal = $('#cal'); if (!cal) return;
+  const { lo, hi } = JSON.parse($('#calmeta').textContent), hours = (hi - lo) / 60;
+  let hh = HH;
+  if (calFit) {
+    const top = cal.getBoundingClientRect().top + window.scrollY;                 // calendar's place on the page
+    const head = (cal.querySelector('.chead')?.offsetHeight || 58) + (cal.querySelector('.canylbl')?.offsetHeight || 60);
+    hh = Math.max(20, Math.floor((window.innerHeight - top - head - 14) / hours));
+  }
+  cal.style.setProperty('--hh', hh + 'px'); cal.style.setProperty('--colh', hh * hours + 'px');
+}
+window.addEventListener('resize', () => { if (view === 'cal') sizeCal(); });
 function initCal(t, days, its, w) {
   const cal = $('#cal'); if (!cal) return;
-  const { lo, hi } = JSON.parse($('#calmeta').textContent);
-  // keep the scroll position across re-renders; first time, jump to today (or the first day) around 8am
-  if (calScroll && calScroll.trip === t.id) { cal.scrollLeft = calScroll.x; cal.scrollTop = calScroll.y; }
-  else { const tc = cal.querySelector('.chead.today'); cal.scrollLeft = tc ? tc.offsetLeft - 56 : 0; cal.scrollTop = Math.max(0, (8 * 60 - lo) / 60 * HH); }
-  cal.addEventListener('scroll', () => { calScroll = { trip: t.id, x: cal.scrollLeft, y: cal.scrollTop }; }, { passive: true });
+  const { lo } = JSON.parse($('#calmeta').textContent);
+  app.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => { calFit = b.dataset.fit === '1'; try { localStorage.setItem('wp.calfit', calFit ? '1' : '0'); } catch (e) {} calScroll = null; render(); });
+  sizeCal();
+  const hh = parseFloat(cal.style.getPropertyValue('--hh')) || HH;
+  // keep the scroll position across re-renders; first time, jump to today (or the first day), around 8am when scrolling
+  if (calScroll && calScroll.trip === t.id && calScroll.fit === calFit) { cal.scrollLeft = calScroll.x; cal.scrollTop = calScroll.y; }
+  else { const tc = cal.querySelector('.chead.today'); cal.scrollLeft = tc ? tc.offsetLeft - 56 : 0; cal.scrollTop = calFit ? 0 : Math.max(0, (8 * 60 - lo) / 60 * hh); }
+  cal.addEventListener('scroll', () => { calScroll = { trip: t.id, fit: calFit, x: cal.scrollLeft, y: cal.scrollTop }; }, { passive: true });
   cal.addEventListener('touchmove', e => { if (drag && drag.live) e.preventDefault(); }, { passive: false });
-  cal.querySelectorAll('.cev, .cchip').forEach(el => el.addEventListener('pointerdown', e => startDrag(e, el, t, w, lo, hi)));
+  cal.querySelectorAll('.cev, .cchip').forEach(el => el.addEventListener('pointerdown', e => startDrag(e, el, t, w, JSON.parse($('#calmeta').textContent).lo, JSON.parse($('#calmeta').textContent).hi)));
 }
 function startDrag(e, el, t, w, lo, hi) {
   if (e.button > 0) return;
   const it = items.find(x => x.id === el.dataset.id); if (!it) return;
   const resize = !!e.target.closest('.rz');
   const s0 = toMin(it.start), e0 = toMin(it.end), dur = s0 != null && e0 != null && e0 > s0 ? e0 - s0 : 60;
-  const r = el.getBoundingClientRect();
-  drag = { it, el, resize, x0: e.clientX, y0: e.clientY, grab: s0 != null ? (e.clientY - r.top) / HH * 60 : 15, dur, live: false, lo, hi, w, ghost: null, target: null, pid: e.pointerId };
+  const r = el.getBoundingClientRect(), hh = parseFloat($('#cal').style.getPropertyValue('--hh')) || HH;
+  drag = { it, el, resize, hh, x0: e.clientX, y0: e.clientY, grab: s0 != null ? (e.clientY - r.top) / hh * 60 : 15, dur, live: false, lo, hi, w, ghost: null, target: null, pid: e.pointerId };
   const touch = e.pointerType === 'touch';
   if (touch && w) drag.timer = setTimeout(() => { if (drag) { goLive(); navigator.vibrate?.(15); } }, 350);
   const move = ev => {
@@ -510,11 +530,11 @@ function track(ev) {
   const cal = $('#cal'), hit = document.elementsFromPoint(ev.clientX, ev.clientY);
   if (d.resize) {
     const col = d.el.closest('.ccol'), rr = col.getBoundingClientRect();
-    const s = toMin(d.it.start); let e = Math.round(((ev.clientY - rr.top) / HH * 60 + d.lo) / SNAP) * SNAP;
+    const s = toMin(d.it.start); let e = Math.round(((ev.clientY - rr.top) / d.hh * 60 + d.lo) / SNAP) * SNAP;
     e = Math.min(Math.max(e, s + SNAP), 24 * 60 - 1);
     d.target = { day: d.it.day, start: d.it.start, end: toHHMM(e) };
     if (d.ghost.parentNode !== col) col.appendChild(d.ghost);
-    Object.assign(d.ghost.style, { top: (s - d.lo) / 60 * HH + 'px', height: (e - s) / 60 * HH - 2 + 'px', left: '2px', width: 'calc(100% - 4px)' });
+    Object.assign(d.ghost.style, { top: (s - d.lo) / 60 * d.hh + 'px', height: (e - s) / 60 * d.hh - 2 + 'px', left: '2px', width: 'calc(100% - 4px)' });
     d.ghost.querySelector('.ct').textContent = `${t12(d.it.start)}–${t12(toHHMM(e))}`;
     return;
   }
@@ -526,13 +546,13 @@ function track(ev) {
     d.ghost.querySelector('.ct').textContent = 'Any time';
   } else if (col) {
     const rr = col.getBoundingClientRect();
-    let s = Math.round(((ev.clientY - rr.top) / HH * 60 - d.grab + d.lo) / SNAP) * SNAP;
+    let s = Math.round(((ev.clientY - rr.top) / d.hh * 60 - d.grab + d.lo) / SNAP) * SNAP;
     s = Math.min(Math.max(s, d.lo), Math.min(d.hi, 24 * 60) - SNAP);
     const e = Math.min(s + d.dur, 24 * 60 - 1);
     d.target = { day: col.dataset.day, start: toHHMM(s), end: d.it.end || d.it.start ? toHHMM(e) : '' };
     if (!d.it.start) d.target.end = '';
     if (d.ghost.parentNode !== col) col.appendChild(d.ghost);
-    Object.assign(d.ghost.style, { position: 'absolute', top: (s - d.lo) / 60 * HH + 'px', height: Math.max(d.dur / 60 * HH, 24) - 2 + 'px', left: '2px', width: 'calc(100% - 4px)' });
+    Object.assign(d.ghost.style, { position: 'absolute', top: (s - d.lo) / 60 * d.hh + 'px', height: Math.max(d.dur / 60 * d.hh, 24) - 2 + 'px', left: '2px', width: 'calc(100% - 4px)' });
     d.ghost.querySelector('.ct').textContent = `${fmt(col.dataset.day, {weekday:'short'})} · ${t12(toHHMM(s))}${d.target.end ? '–' + t12(d.target.end) : ''}`;
   }
 }
