@@ -4,6 +4,6 @@
 // It is safe to commit: row level security in
 // supabase/schema.sql decides who can read or change each trip.
 window.WAYPOINT_CONFIG = {
-  supabaseUrl: "",      // e.g. "https://abcdefghijklm.supabase.co"
-  supabaseAnonKey: ""   // sb_publishable_... key
+  supabaseUrl: "https://nkrdezaxxxycdklroeop.supabase.co",      // e.g. "https://abcdefghijklm.supabase.co"
+  supabaseAnonKey: "sb_publishable_EUfqGbDUB1_92iXOXacMBg_agUXFHLC"   // sb_publishable_... key
 };
