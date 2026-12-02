@@ -1588,6 +1588,35 @@ function tripPlaces(t) {
 }
 const inB = (b, [x, y]) => y >= b[0][1] - .1 && y <= b[1][1] + .1 && (b[0][0] <= b[1][0] ? x >= b[0][0] - .1 && x <= b[1][0] + .1 : x >= b[0][0] - .1 || x <= b[1][0] + .1);
 const featAt = ll => geo.feats.find(f => inB(f.b, ll) && d3.geoContains(f, ll));
+// everyone you share a trip with (who has an account), you first
+function gPeople() {
+  const ids = new Set([me.id]);
+  for (const t of trips) { if (t.owner) ids.add(t.owner); for (const m of members.filter(m => m.trip_id === t.id)) { const pr = profByEmail((m.email || '').toLowerCase()); if (pr) ids.add(pr.id); } }
+  return [...ids].map(id => { if (id === me.id) return { id, name: me.name || 'Me', key: me.email, email: me.email };
+    const pr = profById(id); return pr ? { id, name: pr.full_name || pr.email || 'Traveller', key: (pr.email || '').toLowerCase(), email: (pr.email || '').toLowerCase(), visited: Array.isArray(pr.visited) ? pr.visited : [] } : null; }).filter(Boolean);
+}
+const firstName = pp => pp.id === me.id ? 'You' : (pp.name || '').split(' ')[0];
+const onTrip = (t, pp) => t.owner === pp.id || members.some(m => m.trip_id === t.id && (m.email || '').toLowerCase() === pp.email);
+const visitedOf = pp => pp.id === me.id ? myVisited() : new Set([...trips.filter(t => (t.end < today() || t.archived) && onTrip(t, pp)).flatMap(t => tripPlaces(t).countries), ...(pp.visited || [])]);
+function gWho() { const w = gState.who; return w === 'group' ? 'group' : w && w !== me.id && gPeople().some(x => x.id === w) ? w : 'me'; }
+// what the globe shows: your map, one travel buddy's, or the whole group's
+function gView() {
+  const who = gWho(), td = today(), past = t => t.end < td || t.archived;
+  if (who === 'group') {
+    const ppl = gPeople(), cnt = new Map();
+    for (const pp of ppl) for (const n of visitedOf(pp)) { if (!cnt.has(n)) cnt.set(n, []); cnt.get(n).push(pp); }
+    const up = new Set(trips.filter(t => !past(t)).flatMap(t => tripPlaces(t).countries));
+    return { who, ppl, cnt, vis: new Set(cnt.keys()), up, trips, sig: [...cnt].map(([n, a]) => n + a.length).join() + '|' + [...up].join() };
+  }
+  const person = who === 'me' ? null : gPeople().find(x => x.id === who);
+  const vis = person ? visitedOf(person) : myVisited(), tr = person ? trips.filter(t => onTrip(t, person)) : trips;
+  const up = new Set(tr.filter(t => !past(t)).flatMap(t => tripPlaces(t).countries));
+  return { who, person, vis, up, trips: tr, sig: [...vis].join() + '|' + [...up].join() };
+}
+// group map: pale red where one of you has been, full red where everyone has
+const gShade = (k, total) => { const f = total <= 1 ? 1 : (k - 1) / (total - 1); return `rgb(${Math.round(247 - 27 * f)},${Math.round(176 - 140 * f)},${Math.round(170 - 139 * f)})`; };
+const gCol = (v, n, dark) => v.cnt ? (v.cnt.has(n) ? gShade(v.cnt.get(n).length, v.ppl.length) : v.up.has(n) ? '#6f86ff' : null) : v.vis.has(n) ? '#dc241f' : v.up.has(n) ? '#6f86ff' : null;
+const gWhoText = (v, n) => v.cnt ? (v.cnt.get(n) || []).map(firstName).join(', ') : '';
 const myVisited = () => new Set([...trips.filter(t => t.end < today() || t.archived).flatMap(t => tripPlaces(t).countries), ...(me.visited || [])]);
 async function openGlobe() {
   $('#globeOv').hidden = false; document.body.classList.add('ovopen');
@@ -1609,10 +1638,10 @@ function drawGlobe() {
   if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   const dark = matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset.theme !== 'light' || document.documentElement.dataset.theme === 'dark';
-  const p = gProj(W, H), path = d3.geoPath(p, c), vis = myVisited(), up = new Set(trips.filter(t => !(t.end < today() || t.archived)).flatMap(t => tripPlaces(t).countries));
+  const p = gProj(W, H), path = d3.geoPath(p, c), v = gView(), land = dark ? '#2a3240' : '#f5f3ee';
   // the detailed map is slow to draw, so keep the last one and reuse it while only the hover changes
   const hiRes = !gState.spin && gState.zoom >= 1.4 && performance.now() - gMoved > 180;
-  const key = [W, H, dpr, dark, hiRes, gState.flat, gState.zoom, ...gState.rot, ...(gState.pan || []), [...vis].join(), [...up].join()].join('|');
+  const key = [W, H, dpr, dark, hiRes, gState.flat, gState.zoom, ...gState.rot, ...(gState.pan || []), v.who, v.sig].join('|');
   if (!hiRes || gBase?.key !== key) {
     const base = hiRes ? (gBase?.cv || document.createElement('canvas')) : null, b = base ? base.getContext('2d') : c;
     if (base) { base.width = W * dpr; base.height = H * dpr; b.setTransform(dpr, 0, 0, dpr, 0, 0); }
@@ -1622,7 +1651,7 @@ function drawGlobe() {
     // one path per colour is far quicker than filling 240 countries one by one
     const groups = new Map();
     for (const f of hiRes ? geo.feats : geo.lo) {
-      const n = f.properties.name, col = vis.has(n) ? '#dc241f' : up.has(n) ? '#6f86ff' : (dark ? '#2a3240' : '#f5f3ee');
+      const n = f.properties.name, col = gCol(v, n, dark) || land;
       if (!groups.has(col)) groups.set(col, []); groups.get(col).push(f);
     }
     for (const [col, fs] of groups) { b.beginPath(); for (const f of fs) bp(f); b.fillStyle = col; b.fill(); }
@@ -1632,21 +1661,21 @@ function drawGlobe() {
   }
   if (hiRes) { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(gBase.cv, 0, 0); c.restore(); }
   const hf = gState.hover && (hiRes ? geo.feats : geo.lo).find(f => f.properties.name === gState.hover);
-  if (hf) { const n = hf.properties.name; c.beginPath(); path(hf); c.fillStyle = vis.has(n) ? '#ef4444' : up.has(n) ? '#8a9dff' : (dark ? '#3a4558' : '#e7e3d8'); c.fill(); c.strokeStyle = dark ? 'rgba(255,255,255,.4)' : 'rgba(30,40,60,.4)'; c.lineWidth = .8; c.stroke(); }
+  if (hf) { const n = hf.properties.name; c.beginPath(); path(hf); c.fillStyle = gCol(v, n, dark) || land; c.fill(); c.fillStyle = dark ? 'rgba(255,255,255,.14)' : 'rgba(0,0,0,.1)'; c.fill(); c.strokeStyle = dark ? 'rgba(255,255,255,.4)' : 'rgba(30,40,60,.4)'; c.lineWidth = .8; c.stroke(); }
   const centre = p.invert ? p.invert([W / 2, H / 2]) : null;
   // tiny countries and islands are a few pixels wide, so give each a dot you can see and tap
   gDots = [];
   for (const f of geo.feats) {
     if (!f.tiny || (!gState.flat && centre && d3.geoDistance(f.c, centre) > Math.PI / 2 - .02)) continue;
-    const n = f.properties.name, [x, y] = p(f.c), on = vis.has(n) || up.has(n), hv = gState.hover === n;
+    const n = f.properties.name, [x, y] = p(f.c), col = gCol(v, n, dark), on = !!col, hv = gState.hover === n;
     c.beginPath(); c.arc(x, y, on || hv ? 4.5 : 3, 0, Math.PI * 2);
-    c.fillStyle = vis.has(n) ? '#dc241f' : up.has(n) ? '#6f86ff' : (dark ? 'rgba(255,255,255,.35)' : 'rgba(30,40,60,.28)'); c.fill();
+    c.fillStyle = col || (dark ? 'rgba(255,255,255,.35)' : 'rgba(30,40,60,.28)'); c.fill();
     if (on || hv) { c.lineWidth = 1.5; c.strokeStyle = dark ? '#0b1d3a' : '#fff'; c.stroke(); }
     gDots.push({ x, y, n });
   }
   // trip pins
   gPins = [];
-  for (const t of trips) {
+  for (const t of v.trips) {
     const g = tripPlaces(t); if (!g.center) continue;
     if (!gState.flat && centre && d3.geoDistance(g.center, centre) > Math.PI / 2 - .05) continue;
     const [x, y] = p(g.center), past = t.end < today() || t.archived, sel = gState.sel === t.id;
@@ -1678,14 +1707,17 @@ function initGlobe() {
         else { const k = 70 / (Math.min(cv.clientWidth, cv.clientHeight) / 2 * gState.zoom); gState.rot = [down.rot[0] + dx * k * 2.6, Math.max(-85, Math.min(85, down.rot[1] - dy * k * 2.6))]; }
         gBump(); drawGlobe(); return; }
       const h = hit(e); const name = h.pin ? h.pin.t.name : h.country || null;
-      if (name !== tip.dataset.n) { tip.dataset.n = name || ''; tip.textContent = name ? (h.pin ? `${name} · ${fmt(h.pin.t.start, {month:'short', year:'numeric'})}` : name + (myVisited().has(name) ? ' · visited' : '')) : ''; }
+      if (name !== tip.dataset.n) { tip.dataset.n = name || ''; const gv = gView(); tip.textContent = name ? (h.pin ? `${name} · ${fmt(h.pin.t.start, {month:'short', year:'numeric'})}` : name + (gv.cnt ? (gWhoText(gv, name) ? ' · ' + gWhoText(gv, name) : '') : gv.vis.has(name) ? ' · visited' : '')) : ''; }
       tip.hidden = !name; if (name) { tip.style.left = (h.pin ? h.pin.x : h.x) + 'px'; tip.style.top = (h.pin ? h.pin.y : h.y) + 'px'; }
       const hv = h.pin ? null : h.country || null; if (hv !== gState.hover) { gState.hover = hv; drawGlobe(); }
       cv.style.cursor = h.pin || h.country ? 'pointer' : 'grab';
     });
     cv.addEventListener('pointerup', e => { const was = down; down = null; if (!was || moved) return; const h = hit(e);
       if (h.pin) { gState.sel = h.pin.t.id; renderGlobeList(); document.querySelector(`[data-gtrip="${h.pin.t.id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); drawGlobe(); }
-      else if (h.country) toggleVisited(h.country); });
+      else if (h.country) { const gv = gView();
+        if (gv.who === 'me') toggleVisited(h.country);
+        else if (gv.cnt) toast(gWhoText(gv, h.country) ? `${h.country}: ${gWhoText(gv, h.country)}` : `${h.country}: nobody in the group yet`);
+        else toast(`${gv.person.name.split(' ')[0]} ${gv.vis.has(h.country) ? 'has been to' : 'hasn’t been to'} ${h.country}`); } });
     cv.addEventListener('pointerleave', () => { $('#globeTip').hidden = true; if (gState.hover) { gState.hover = null; drawGlobe(); } });
     cv.addEventListener('wheel', e => { e.preventDefault(); gState.spin = false; gState.zoom = Math.max(.8, Math.min(8, gState.zoom * (e.deltaY < 0 ? 1.12 : .89))); gBump(); drawGlobe(); }, { passive: false });
     $('#gZoomIn').onclick = () => { gState.spin = false; gState.zoom = Math.min(8, gState.zoom * 1.4); gBump(); drawGlobe(); };
@@ -1713,26 +1745,50 @@ async function toggleVisited(name) {
   if (error) { me.visited = had ? [...next, name] : next.filter(x => x !== name); drawGlobe(); renderGlobeList(); return fail(error); }
   toast(had ? `Removed ${name}` : `Marked ${name} as visited`, () => toggleVisited(name));
 }
-window.__wpGlobe = { get state() { return gState; }, draw: () => drawGlobe(), proj: (w, h) => gProj(w, h) };   // test hook
+window.__wpGlobe = { get state() { return gState; }, draw: () => drawGlobe(), proj: (w, h) => gProj(w, h), people: () => gPeople(), seed: f => f({ me, profById, gPeople }) };   // test hook
 function renderGlobeList() {
   if (!geo) return;
-  const td = today(), vis = myVisited(), past = trips.filter(t => t.end < td || t.archived).sort((a, b) => b.start.localeCompare(a.start)), upc = trips.filter(t => !(t.end < td || t.archived)).sort((a, b) => a.start.localeCompare(b.start));
+  const v = gView(), td = today(), isPast = t => t.end < td || t.archived, ppl = gPeople();
+  // whose map: you, the group, or one person
+  $('#globeH').textContent = v.who === 'group' ? 'Group travels' : v.person ? `${v.person.name.split(' ')[0]}’s travels` : 'My travels';
+  $('#globeWho').hidden = ppl.length < 2;
+  $('#globeWho').innerHTML = ppl.length < 2 ? '' : [`<button class="gwb${v.who === 'me' ? ' on' : ''}" data-who="me">${avatar(me.name || me.email, me.email, ' sm')}Me</button>`, `<button class="gwb grp${v.who === 'group' ? ' on' : ''}" data-who="group"><span class="avs">${ppl.slice(0, 3).map(x => avatar(x.name, x.key, ' sm')).join('')}</span>Everyone</button>`,
+    ...ppl.filter(x => x.id !== me.id).map(x => `<button class="gwb${v.who === x.id ? ' on' : ''}" data-who="${esc(x.id)}">${avatar(x.name, x.key, ' sm')}${esc(x.name.split(' ')[0])}</button>`)].join('');
+  $('#globeWho').querySelectorAll('[data-who]').forEach(b => b.onclick = () => { gState.who = b.dataset.who; gState.sel = null; renderGlobeList(); drawGlobe(); });
+  const legend = v.cnt ? `<span><i style="background:${gShade(1, 3)}"></i>One of you</span><span><i style="background:#dc241f"></i>All of you</span><span><i style="background:#6f86ff"></i>Upcoming</span>` : `<span><i style="background:#dc241f"></i>Visited</span><span><i style="background:#6f86ff"></i>Upcoming</span><span><i class="pinlg"></i>Trip</span>`;
+  $('.glegend').innerHTML = legend;
+  const L = $('#globeList');
+  if (v.cnt) {                                                   // ── the whole group
+    const rows = ppl.map(x => ({ x, n: visitedOf(x).size })).sort((a, b) => b.n - a.n), top = rows[0]?.n || 1, all = [...v.cnt].filter(([, a]) => a.length === ppl.length).length;
+    $('#globeStats').innerHTML = `<div class="gstat"><b>${v.vis.size}</b><span>countries between you</span></div><div class="gstat"><b>${ppl.length}</b><span>travellers</span></div><div class="gstat"><b>${all}</b><span>everyone’s been to</span></div>`;
+    const ctry = [...v.cnt].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+    L.innerHTML = `<h3>Who’s been where</h3>${rows.map(({ x, n }) => `<button class="gperson" data-who="${esc(x.id === me.id ? 'me' : x.id)}">${avatar(x.name, x.key)}<span><b>${esc(x.id === me.id ? (me.name || 'You') + ' (you)' : x.name)}</b><i class="gbar"><i style="width:${Math.max(4, n / top * 100)}%"></i></i></span><em>${n}</em></button>`).join('')}
+      <h3>Countries</h3>${ctry.length ? `<div class="gclist">${ctry.map(([n, a]) => `<button class="gcrow" data-flyc="${esc(n)}"><span>${esc(n)}</span><span class="avs">${a.map(x => `<span title="${esc(x.name)}">${avatar(x.name, x.key, ' sm')}</span>`).join('')}</span></button>`).join('')}</div>` : '<p class="tag" style="white-space:normal">No countries marked yet.</p>'}
+      <p class="tag" style="white-space:normal;margin-top:8px">Each person marks their own countries on their own map. Tap a person to see theirs.</p>`;
+    L.querySelectorAll('[data-who]').forEach(b => b.onclick = () => { gState.who = b.dataset.who; renderGlobeList(); drawGlobe(); });
+    L.querySelectorAll('[data-flyc]').forEach(b => b.onclick = () => { const f = geo.feats.find(f => f.properties.name === b.dataset.flyc); if (f) flyTo(f.c); });
+    return;
+  }
+  const tr = v.trips, past = tr.filter(isPast).sort((a, b) => b.start.localeCompare(a.start)), upc = tr.filter(t => !isPast(t)).sort((a, b) => a.start.localeCompare(b.start)), vis = v.vis;
   const daysAway = past.reduce((s, t) => s + daysOf(t).length, 0), pct = Math.round(vis.size / geo.feats.length * 1000) / 10;
   $('#globeStats').innerHTML = `<div class="gstat"><b>${vis.size}</b><span>countr${vis.size == 1 ? 'y' : 'ies'}</span></div><div class="gstat"><b>${past.length}</b><span>trip${past.length == 1 ? '' : 's'} taken</span></div><div class="gstat"><b>${daysAway}</b><span>days away</span></div><div class="gstat"><b>${pct}%</b><span>of the world</span></div>`;
   const row = t => { const g = tripPlaces(t), ph = album.filter(p => p.trip_id === t.id).length, n = items.filter(i => i.trip === t.id && i.day).length, w = canEdit(t);
     return `<div class="gtrip${gState.sel === t.id ? ' sel' : ''}${t.archived ? ' arc' : ''}" data-gtrip="${esc(t.id)}"><button class="gtmain" data-fly="${esc(t.id)}"><b>${esc(t.name)}</b><em>${fmt(t.start, {month:'short', day:'numeric', year:'numeric'})} – ${fmt(t.end, {month:'short', day:'numeric'})}${g.countries.length ? ' · ' + esc(g.countries.join(', ')) : ''}</em><em>${n} plans${ph ? ` · ${ph} photos` : ''}${t.archived ? ' · archived' : ''}</em></button>
       <div class="gtacts"><button class="ghost sm" data-gopen="${esc(t.id)}">Open</button>${w ? `<button class="ghost sm" data-garc="${esc(t.id)}">${t.archived ? 'Restore' : 'Archive'}</button>` : ''}</div></div>`; };
-  const manual = (me.visited || []).filter(n => !trips.some(t => (t.end < td || t.archived) && tripPlaces(t).countries.includes(n))).sort();
-  $('#globeList').innerHTML = `${upc.length ? `<h3>Upcoming & current</h3>${upc.map(row).join('')}` : ''}<h3>Past & archived</h3>${past.length ? past.map(row).join('') : '<p class="tag" style="white-space:normal">Trips you’ve finished or archived show up here, and their countries light up on the globe.</p>'}
-    <h3>Also visited</h3>${manual.length ? `<div class="gman">${manual.map(n => `<button class="pc on" data-unvisit="${esc(n)}">${esc(n)} ×</button>`).join('')}</div>` : ''}<form class="gadd" id="gAdd"><input id="gAddIn" list="gCountries" placeholder="Add a country or island…" autocomplete="off" aria-label="Add a country you've visited"><button class="ghost sm">Add</button></form>
+  const mine = !v.person, fromTrips = n => past.some(t => tripPlaces(t).countries.includes(n));
+  const manual = (mine ? (me.visited || []) : (v.person.visited || [])).filter(n => !fromTrips(n)).sort();
+  const fn = v.person ? v.person.name.split(' ')[0] : '';
+  L.innerHTML = `${upc.length ? `<h3>Upcoming & current</h3>${upc.map(row).join('')}` : ''}<h3>Past & archived</h3>${past.length ? past.map(row).join('') : `<p class="tag" style="white-space:normal">${mine ? 'Trips you’ve finished or archived show up here, and their countries light up on the globe.' : `No finished trips with ${esc(fn)} yet.`}</p>`}
+    <h3>Also visited</h3>${manual.length ? `<div class="gman">${manual.map(n => mine ? `<button class="pc on" data-unvisit="${esc(n)}">${esc(n)} ×</button>` : `<button class="pc on" data-flyc="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : (mine ? '' : `<p class="tag" style="white-space:normal">${esc(fn)} hasn’t marked any other countries yet.</p>`)}
+    ${mine ? `<form class="gadd" id="gAdd"><input id="gAddIn" list="gCountries" placeholder="Add a country or island…" autocomplete="off" aria-label="Add a country you've visited"><button class="ghost sm">Add</button></form>
     <datalist id="gCountries">${geo.feats.map(f => `<option value="${esc(f.properties.name)}">`).join('')}</datalist>
-    <p class="tag" style="white-space:normal;margin-top:6px">Tap any country on the globe, or type one above, to mark places you went before Waypoint. Small islands show as dots.</p>`;
-  const L = $('#globeList');
+    <p class="tag" style="white-space:normal;margin-top:6px">Tap any country on the globe, or type one above, to mark places you went before Waypoint. Small islands show as dots. People you share a trip with can see your map.</p>` : `<p class="tag" style="white-space:normal;margin-top:6px">This is ${esc(fn)}’s map. Only ${esc(fn)} can change it.</p>`}`;
   L.querySelectorAll('[data-fly]').forEach(b => b.onclick = () => { const t = trips.find(x => x.id === b.dataset.fly); gState.sel = t.id; renderGlobeList(); flyTo(tripPlaces(t).center); });
+  L.querySelectorAll('[data-flyc]').forEach(b => b.onclick = () => { const f = geo.feats.find(f => f.properties.name === b.dataset.flyc); if (f) flyTo(f.c); });
   L.querySelectorAll('[data-gopen]').forEach(b => b.onclick = () => { const t = trips.find(x => x.id === b.dataset.gopen); curId = t.id; openArchived = !!t.archived; view = null; closeGlobe(); render(); window.scrollTo({ top: 0 }); });
   L.querySelectorAll('[data-garc]').forEach(b => b.onclick = () => { const t = trips.find(x => x.id === b.dataset.garc); setArchived(t, !t.archived).then(() => { renderGlobeList(); drawGlobe(); }); });
   L.querySelectorAll('[data-unvisit]').forEach(b => b.onclick = () => toggleVisited(b.dataset.unvisit));
-  $('#gAdd').onsubmit = e => { e.preventDefault(); const q = $('#gAddIn').value.trim().toLowerCase(); if (!q) return;
+  if (mine) $('#gAdd').onsubmit = e => { e.preventDefault(); const q = $('#gAddIn').value.trim().toLowerCase(); if (!q) return;
     const f = geo.feats.find(f => f.properties.name.toLowerCase() === q) || geo.feats.find(f => f.properties.name.toLowerCase().startsWith(q));
     if (!f) return toast(`Couldn't find “${$('#gAddIn').value.trim()}” on the map`);
     const n = f.properties.name; if (!myVisited().has(n)) toggleVisited(n); else toast(`${n} is already marked`);
