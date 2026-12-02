@@ -23,7 +23,7 @@ Plain HTML/CSS/JS, so there's no build step. Data and sign-in run on [Supabase](
 
 ### 2. Connect the app
 1. In Supabase, go to **Project Settings → API**.
-2. Copy the **Project URL** and the **anon public** key into `config.js`.
+2. Copy the **Project URL** and the **Publishable key** (`sb_publishable_...`, or the legacy anon key) into `config.js`.
 3. Commit and push.
 
 The anon key is meant to be public. Row level security in `schema.sql` decides who can see or change each trip.
