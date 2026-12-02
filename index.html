@@ -55,6 +55,18 @@
   </form>
 </div></div>
 
+<div class="ovl" id="albumOv" hidden role="dialog" aria-modal="true" aria-labelledby="albumH"><div class="ovin">
+  <div class="ovhead"><div><h2 id="albumH">Trip album</h2><p id="albumSub" class="dtitle"></p></div>
+    <div class="acts" style="margin:0"><button class="ghost" type="button" id="albumSlides" hidden>Slideshow</button><label class="primary btnlink" id="albumAdd" hidden style="cursor:pointer;padding:0 16px">+ Add<span class="lbl">&nbsp;photos</span><input type="file" id="albumIn" accept="image/*" multiple hidden></label><button class="ghost" type="button" data-closeal>Close</button></div></div>
+  <div class="bkbody" id="albumBody"></div>
+</div></div>
+
+<div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Photo">
+  <div class="lbtop"><div class="lbwho" id="lbWho"></div><span id="lbCount"></span><button class="lbbtn" id="lbPlay" type="button">Slideshow</button><a class="lbbtn" id="lbDl" href="#" target="_blank" rel="noopener">Download</a><button class="lbbtn" id="lbDel" type="button">Delete</button><button class="lbbtn" id="lbClose" type="button" aria-label="Close">✕</button></div>
+  <div class="lbstage"><button class="lbnav" id="lbPrev" type="button" aria-label="Previous">‹</button><img id="lbImg" alt=""><button class="lbnav" id="lbNext" type="button" aria-label="Next">›</button></div>
+  <input class="lbcap" id="lbCap" maxlength="200" aria-label="Caption">
+</div>
+
 <div class="scrim" id="itemScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="itemH">
   <h2 id="itemH">Add to itinerary</h2>
   <form class="f" id="itemForm">

@@ -120,6 +120,8 @@ async function load() {
   trips = t.data.map(tripRow); items = i.data.map(itemRow); members = m.data; profiles = p.data;
   const bk = await sb.from('bookings').select('*');
   bookings = bk.error ? [] : bk.data.map(bookRow); bookingsReady = !bk.error;
+  const al = await sb.from('trip_photos').select('*');
+  album = al.error ? [] : al.data; albumReady = !al.error;
   loaded = true; render();
   if ($('#paxScrim').classList.contains('open') && editing?.id && !$('#shareBox').contains(document.activeElement) && !$('#inviteBox')) renderShare(trips.find(x => x.id === editing.id));
 }
@@ -128,7 +130,7 @@ let reloadT; const reload = () => { clearTimeout(reloadT); reloadT = setTimeout(
 function subscribe() {
   if (channel) sb.removeChannel(channel);
   channel = sb.channel('waypoint-sync');
-  for (const table of ['trips','items','trip_members','profiles','bookings'])
+  for (const table of ['trips','items','trip_members','profiles','bookings','trip_photos'])
     channel.on('postgres_changes', { event:'*', schema:'public', table }, reload);
   channel.subscribe(status => {
     sync.textContent = status === 'SUBSCRIBED' ? 'Synced across your devices' : status === 'CLOSED' ? '' : 'Reconnecting…';
@@ -192,7 +194,7 @@ function showProfileSetup() {
     me.name = full_name; setAcct(); await load(); subscribe();
   };
 }
-function setAcct() { const a = $('#acct'); a.hidden = false; a.textContent = initials(me.name || me.email); a.style.setProperty('--h', hue(me.id)); }
+function setAcct() { const a = $('#acct'); a.hidden = false; a.textContent = initials(me.name || me.email); a.style.setProperty('--h', hue(me.email)); }
 
 async function handleSession(session) {
   if (!session) {
@@ -265,7 +267,7 @@ function render() {
   const shared = members.filter(m => m.trip_id === t.id).length;
   const role = isOwner(t) ? '' : `<span class="badge">${w ? 'Passenger · can edit' : 'Passenger · view only'}</span>`;
   const stat = (big, small, cls='') => `<div class="stat${cls}"><b>${esc(big)}</b><span>${esc(small)}</span></div>`;
-  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
+  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statAlbum" aria-label="Trip photo album"><b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
   const nDay = d => its.filter(i => i.day === d).length;
 
   // ── Day navigation: chips on phones, sidebar on wide screens ──
@@ -311,6 +313,8 @@ function render() {
   const et = $('#editTrip'); if (et) et.onclick = () => openTrip(t);
   const sp = $('#statPlans'); if (sp) sp.onclick = openPlans;
   const sb2 = $('#statBook'); if (sb2) sb2.onclick = () => openBookings();
+  const sa = $('#statAlbum'); if (sa) sa.onclick = openAlbum;
+  if (!$('#albumOv').hidden) renderAlbum();
   if (!$('#bookOv').hidden) renderBookings();
   if (!$('#plansOv').hidden) renderPlans();
   const pb = $('#paxBtn'); if (pb) pb.onclick = () => openPax(t);
@@ -651,7 +655,7 @@ function openSheet(id) { $(id).classList.add('open'); setTimeout(() => $(id).que
 function closeSheets() { document.querySelectorAll('.scrim').forEach(s => s.classList.remove('open')); }
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = closeSheets);
 document.querySelectorAll('.scrim').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
-document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#bookOv').hidden) closeBookings(); else if (!$('#plansOv').hidden) closePlans(); });
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#lightbox').hidden) closeLight(); else if (!$('#albumOv').hidden) closeAlbum(); else if (!$('#bookOv').hidden) closeBookings(); else if (!$('#plansOv').hidden) closePlans(); });
 
 // ── Photos (Supabase Storage bucket "photos": <trip id>/<plan id>-<random>.jpg) ──
 const photoUrl = p => p && /^[0-9a-f-]{36}\/[\w.-]+$/i.test(p) ? sb.storage.from('photos').getPublicUrl(p).data.publicUrl : '';
@@ -713,13 +717,14 @@ let bookingsReady = false, bookView = null, bookEditing = null, bookFiles = [], 
 const KINDS = { flight:['Flight','plane'], train:['Train','train'], stay:['Stay','bed'], food:['Restaurant','food'], ticket:['Tickets & entry','ticket'], other:['Other','note'] };
 const bookRow = r => ({ id:r.id, trip:r.trip_id, item:r.item_id || '', kind:KINDS[r.kind] ? r.kind : 'other', title:r.title, day:r.day || '', time:r.time || '', conf:r.conf || '', notes:r.notes || '', files:Array.isArray(r.files) ? r.files : [] });
 const signed = {};
-async function signUrls(paths) {
-  const need = paths.filter(p => !signed[p] || signed[p].exp < Date.now() + 60e3);
-  if (need.length) {
-    const { data } = await sb.storage.from('tickets').createSignedUrls(need, 3600);
-    for (const d of data || []) if (d.signedUrl) signed[d.path] = { url: d.signedUrl, exp: Date.now() + 3500e3 };
+async function signUrls(paths, bucket = 'tickets') {
+  const k = p => bucket + ':' + p;
+  const need = [...new Set(paths)].filter(p => p && (!signed[k(p)] || signed[k(p)].exp < Date.now() + 60e3));
+  for (let n = 0; n < need.length; n += 100) {
+    const { data } = await sb.storage.from(bucket).createSignedUrls(need.slice(n, n + 100), 3600);
+    for (const d of data || []) if (d.signedUrl) signed[k(d.path)] = { url: d.signedUrl, exp: Date.now() + 3500e3 };
   }
-  return Object.fromEntries(paths.map(p => [p, signed[p]?.url || '']));
+  return Object.fromEntries(paths.map(p => [p, signed[k(p)]?.url || '']));
 }
 function openBookings(id) { bookView = id || null; $('#bookOv').hidden = false; document.body.classList.add('ovopen'); renderBookings(); }
 function closeBookings() { $('#bookOv').hidden = true; bookView = null; if ($('#plansOv').hidden) document.body.classList.remove('ovopen'); }
@@ -836,6 +841,116 @@ $('#delBook').onclick = async () => {
   if (b.files.length) sb.storage.from('tickets').remove(b.files.map(x => x.path));
   bookView = null; toast('Booking deleted'); reload();
 };
+
+
+// ── Trip album: everyone on the trip adds photos; each shows who took it ──
+// private bucket "album": <trip id>/<user id>/<photo>.jpg (+ _t.jpg thumbnail)
+let album = [], albumReady = false, albumWho = 'all', lightIdx = -1, lightList = [], slideTimer = null;
+const pkey = uid => (profById(uid)?.email || (uid === me?.id ? me.email : '') || uid).toLowerCase();
+const personName = uid => profById(uid)?.full_name || (uid === me?.id ? me.name : '') || 'A passenger';
+async function photoTakenAt(file) {             // EXIF DateTimeOriginal if present, else the file's date
+  try {
+    const buf = new Uint8Array(await file.slice(0, 196608).arrayBuffer());
+    let txt = ''; for (let k = 0; k < buf.length; k++) txt += String.fromCharCode(buf[k]);
+    const m = txt.match(/(20\d\d):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/);
+    if (m) return new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  } catch (e) {}
+  return new Date(file.lastModified || Date.now());
+}
+function openAlbum() { $('#albumOv').hidden = false; document.body.classList.add('ovopen'); renderAlbum(); }
+function closeAlbum() { stopSlides(); $('#albumOv').hidden = true; if ($('#plansOv').hidden && $('#bookOv').hidden) document.body.classList.remove('ovopen'); }
+$('#albumOv').addEventListener('click', e => { if (e.target.id === 'albumOv' || e.target.closest('[data-closeal]')) closeAlbum(); });
+function albumFor(t) {
+  return album.filter(p => p.trip_id === t.id).sort((a, b) => String(a.taken_at || a.created_at).localeCompare(String(b.taken_at || b.created_at)));
+}
+async function renderAlbum() {
+  const t = cur(); if (!t) return closeAlbum();
+  const box = $('#albumBody'), all = albumFor(t);
+  $('#albumAdd').hidden = !albumReady; $('#albumSlides').hidden = !all.length;
+  if (!albumReady) { $('#albumSub').textContent = ''; box.innerHTML = `<div class="empty"><strong>One setup step left</strong>Run <code>supabase/07-album.sql</code> in Supabase’s SQL Editor, then reload.</div>`; return; }
+  const people = [...new Set(all.map(p => p.user_id))];
+  if (albumWho !== 'all' && !people.includes(albumWho)) albumWho = 'all';
+  const list = albumWho === 'all' ? all : all.filter(p => p.user_id === albumWho);
+  lightList = list;
+  $('#albumSub').textContent = `${t.name} · ${all.length} photo${all.length == 1 ? '' : 's'} from ${people.length || 0} ${people.length == 1 ? 'person' : 'people'}`;
+  const chips = people.length > 1 || albumWho !== 'all' ? `<div class="afilter"><button class="mchip${albumWho === 'all' ? ' on' : ''}" data-who="all">Everyone</button>${people.map(u => `<button class="mchip who${albumWho === u ? ' on' : ''}" data-who="${esc(u)}">${avatar(personName(u), pkey(u), ' sm')}${esc(personName(u).split(' ')[0])} <span>${all.filter(p => p.user_id === u).length}</span></button>`).join('')}</div>` : '';
+  const days = daysOf(t), groups = {};
+  for (const [k, p] of list.entries()) { const d = p.day && (days.includes(p.day) ? p.day : 'other') || 'other'; (groups[d] = groups[d] || []).push([k, p]); }
+  const order = [...days.filter(d => groups[d]), ...(groups.other ? ['other'] : [])];
+  box.innerHTML = chips + (list.length ? order.map(d => `<section class="aday"><h3>${d === 'other' ? 'Before & after the trip' : `${fmt(d, {weekday:'long', month:'long', day:'numeric'})}${t.titles?.[d] ? ` <span>${esc(t.titles[d])}</span>` : ''}`}<em>${groups[d].length}</em></h3>
+      <div class="agrid">${groups[d].map(([k, p]) => `<button class="aph" data-k="${k}" aria-label="Photo by ${esc(personName(p.user_id))}"><span class="aimg" data-th="${esc(p.thumb || p.path)}"></span>${avatar(personName(p.user_id), pkey(p.user_id), ' sm by')}${p.caption ? `<span class="acap">${esc(p.caption)}</span>` : ''}</button>`).join('')}</div></section>`).join('')
+    : `<div class="empty"><strong>No photos yet</strong>Everyone on the trip can add photos here. Each one shows who took it, and they’re grouped by the day they were taken.</div>`);
+  box.querySelectorAll('[data-who]').forEach(b => b.onclick = () => { albumWho = b.dataset.who; renderAlbum(); });
+  box.querySelectorAll('.aph').forEach(b => b.onclick = () => openLight(+b.dataset.k));
+  const ths = [...box.querySelectorAll('[data-th]')];
+  if (ths.length) { const urls = await signUrls(ths.map(x => x.dataset.th), 'album'); ths.forEach(x => { if (urls[x.dataset.th]) x.style.backgroundImage = `url("${urls[x.dataset.th]}")`; }); }
+}
+$('#albumIn').onchange = async e => {
+  const t = cur(), files = [...e.target.files].filter(f => /^image\//.test(f.type)); e.target.value = '';
+  if (!t || !files.length) return;
+  const dayOf = d => iso(d);
+  let ok = 0;
+  for (const [n, f] of files.entries()) {
+    toast(`Uploading ${n + 1} of ${files.length}…`);
+    try {
+      const taken = await photoTakenAt(f), base = `${t.id}/${me.id}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+      const [big, small] = [await shrinkImage(f, 2400), await shrinkImage(f, 520)];
+      for (const [path, blob] of [[base + '.jpg', big], [base + '_t.jpg', small]]) {
+        const up = await sb.storage.from('album').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' });
+        if (up.error) throw up.error;
+      }
+      const { error } = await sb.from('trip_photos').insert({ trip_id: t.id, user_id: me.id, path: base + '.jpg', thumb: base + '_t.jpg', taken_at: taken.toISOString(), day: dayOf(taken) });
+      if (error) throw error;
+      ok++;
+    } catch (err) { toast(`Couldn’t add ${f.name}: ${err.message || 'try another photo'}`); await new Promise(r => setTimeout(r, 1800)); }
+  }
+  if (ok) toast(`Added ${ok} photo${ok == 1 ? '' : 's'}`);
+  reload();
+};
+// lightbox
+async function openLight(k) {
+  lightIdx = k; const p = lightList[k]; if (!p) return;
+  const lb = $('#lightbox'); lb.hidden = false;
+  const own = p.user_id === me.id, boss = isOwner(cur());
+  $('#lbWho').innerHTML = `${avatar(personName(p.user_id), pkey(p.user_id))}<span><b>${esc(personName(p.user_id))}</b><em>${p.taken_at ? new Date(p.taken_at).toLocaleString(undefined, {weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}) : ''}</em></span>`;
+  $('#lbCount').textContent = `${k + 1} / ${lightList.length}`;
+  $('#lbCap').value = p.caption || ''; $('#lbCap').readOnly = !own; $('#lbCap').placeholder = own ? 'Add a caption…' : '';
+  $('#lbCap').hidden = !own && !p.caption;
+  $('#lbDel').hidden = !(own || boss);
+  const img = $('#lbImg'); img.classList.add('loading');
+  const [u, th] = [(await signUrls([p.path], 'album'))[p.path], (await signUrls([p.thumb || p.path], 'album'))[p.thumb || p.path]];
+  if (lightIdx !== k) return;
+  img.src = th; const full = new Image(); full.onload = () => { if (lightIdx === k) { img.src = u; img.classList.remove('loading'); } }; full.src = u;
+  const dl = await sb.storage.from('album').createSignedUrl(p.path, 3600, { download: `waypoint-${(p.taken_at || '').slice(0, 10)}-${personName(p.user_id).split(' ')[0]}.jpg` });
+  $('#lbDl').href = dl.data?.signedUrl || u;
+  [lightList[k + 1], lightList[k - 1]].forEach(n => n && signUrls([n.path], 'album').then(m => { new Image().src = m[n.path]; }));   // preload neighbours
+}
+function closeLight() { stopSlides(); $('#lightbox').hidden = true; lightIdx = -1; }
+const stepLight = d => { if (!lightList.length) return; openLight((lightIdx + d + lightList.length) % lightList.length); };
+$('#lbPrev').onclick = () => { stopSlides(); stepLight(-1); };
+$('#lbNext').onclick = () => { stopSlides(); stepLight(1); };
+$('#lbClose').onclick = closeLight;
+$('#lightbox').addEventListener('click', e => { if (e.target.id === 'lightbox' || e.target.classList.contains('lbstage')) closeLight(); });
+document.addEventListener('keydown', e => { if ($('#lightbox').hidden || e.target.id === 'lbCap') return; if (e.key === 'ArrowRight') { stopSlides(); stepLight(1); } if (e.key === 'ArrowLeft') { stopSlides(); stepLight(-1); } });
+{ let sx = null; const st = $('#lightbox'); st.addEventListener('touchstart', e => { sx = e.touches[0].clientX; }, { passive: true }); st.addEventListener('touchend', e => { if (sx == null) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 50) { stopSlides(); stepLight(dx < 0 ? 1 : -1); } sx = null; }); }
+$('#lbCap').onchange = async e => {
+  const p = lightList[lightIdx]; if (!p || p.user_id !== me.id) return;
+  const caption = e.target.value.trim().slice(0, 200) || null;
+  const { error } = await sb.from('trip_photos').update({ caption }).eq('id', p.id);
+  if (error) return fail(error); p.caption = caption; toast('Caption saved');
+};
+$('#lbDel').onclick = async () => {
+  const b = $('#lbDel'), p = lightList[lightIdx]; if (!p) return;
+  if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to delete'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'Delete'; }, 4000); return; }
+  b.dataset.sure = ''; b.textContent = 'Delete';
+  const { error } = await sb.from('trip_photos').delete().eq('id', p.id);
+  if (error) return fail(error);
+  sb.storage.from('album').remove([p.path, p.thumb].filter(Boolean));
+  album = album.filter(x => x.id !== p.id); closeLight(); toast('Photo deleted'); reload();
+};
+function stopSlides() { clearInterval(slideTimer); slideTimer = null; $('#lbPlay').textContent = 'Slideshow'; }
+$('#lbPlay').onclick = () => { if (slideTimer) return stopSlides(); slideTimer = setInterval(() => stepLight(1), 4000); $('#lbPlay').textContent = 'Pause'; };
+$('#albumSlides').onclick = () => { if (!lightList.length) return; openLight(0); $('#lbPlay').click(); };
 
 // ── All plans: one compact, clickable list that fits the screen ────
 function openPlans() { $('#plansOv').hidden = false; document.body.classList.add('ovopen'); renderPlans(); $('#plansOv').querySelector('[data-closeov]').focus(); }
@@ -1007,7 +1122,7 @@ const profByEmail = e => profiles.find(p => (p.email || '').toLowerCase() === e)
 function passengers(t) {
   if (!t) return [];
   const o = profById(t.owner);
-  const list = [{ key: t.owner, name: o?.full_name || (isOwner(t) ? me.name : 'Trip organizer'), email: o?.email || '', role: 'owner', joined: true }];
+  const list = [{ key: (o?.email || (isOwner(t) ? me.email : t.owner)).toLowerCase(), name: o?.full_name || (isOwner(t) ? me.name : 'Trip organizer'), email: o?.email || '', role: 'owner', joined: true }];
   for (const m of members.filter(m => m.trip_id === t.id).sort((a, b) => a.email.localeCompare(b.email))) {
     const p = profByEmail(m.email);
     list.push({ key: m.email, name: p?.full_name || '', email: m.email, role: m.role, joined: !!p });
@@ -1027,7 +1142,7 @@ function renderShare(t, invited) {
   const box = $('#shareBox'); if (!t) return;
   const own = isOwner(t), list = passengers(t);
   $('#paxH').textContent = 'Passengers · ' + t.name;
-  let html = `<div class="plist">${list.map(x => `<div class="mem">${avatar(x.name || x.email, x.key)}<span class="mx"><strong>${esc(x.name || x.email)}${x.key === me.id || x.email === me.email ? ' (you)' : ''}</strong><em>${x.joined ? (x.name ? esc(x.email) : '') : 'Invited · hasn’t joined yet'}</em></span>${own && x.role !== 'owner' ? `<select data-role="${esc(x.email)}" aria-label="Access for ${esc(x.email)}"><option value="viewer"${x.role === 'viewer' ? ' selected' : ''}>Can view</option><option value="editor"${x.role === 'editor' ? ' selected' : ''}>Can edit</option></select>${x.joined ? '' : `<button class="ghost sm" type="button" data-resend="${esc(x.email)}">Invite text</button>`}<button class="ghost sm" type="button" data-rm="${esc(x.email)}" aria-label="Remove ${esc(x.email)}">Remove</button>` : `<span class="rl">${roleLabel(x.role)}</span>`}</div>`).join('')}</div>`;
+  let html = `<div class="plist">${list.map(x => `<div class="mem">${avatar(x.name || x.email, x.key)}<span class="mx"><strong>${esc(x.name || x.email)}${x.key === me.email || x.email === me.email ? ' (you)' : ''}</strong><em>${x.joined ? (x.name ? esc(x.email) : '') : 'Invited · hasn’t joined yet'}</em></span>${own && x.role !== 'owner' ? `<select data-role="${esc(x.email)}" aria-label="Access for ${esc(x.email)}"><option value="viewer"${x.role === 'viewer' ? ' selected' : ''}>Can view</option><option value="editor"${x.role === 'editor' ? ' selected' : ''}>Can edit</option></select>${x.joined ? '' : `<button class="ghost sm" type="button" data-resend="${esc(x.email)}">Invite text</button>`}<button class="ghost sm" type="button" data-rm="${esc(x.email)}" aria-label="Remove ${esc(x.email)}">Remove</button>` : `<span class="rl">${roleLabel(x.role)}</span>`}</div>`).join('')}</div>`;
   if (own) html += `<h3>Invite a passenger</h3><p class="tag" style="margin:0;white-space:normal">Add their email. When they create a Waypoint account with that email, this trip shows up for them. Editors can add and change plans.</p>
     <form class="addmem" id="addMem"><input type="email" name="email" required placeholder="friend@example.com" aria-label="Passenger email"><select name="role" aria-label="Access"><option value="editor">Can edit</option><option value="viewer">Can view</option></select><button class="primary" type="submit">Invite</button></form>`;
   else html += `<p class="tag" style="white-space:normal">Only the organizer can invite passengers.</p>`;
