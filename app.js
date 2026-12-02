@@ -5,15 +5,56 @@ const cfg = window.WAYPOINT_CONFIG || {};
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-const ICON = {
-  flight:['Flight','<path d="M2 13l20-6-6 13-3-5-5 3 1-4z" fill="currentColor"/>'],
-  stay:['Stay','<path d="M3 18V7M3 13h18v5M7 13V10h6a4 4 0 0 1 4 3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>'],
-  activity:['See & do','<path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8z" fill="currentColor"/>'],
-  food:['Food','<path d="M7 3v8M4 3v5a3 3 0 0 0 6 0V3M7 11v10M17 3c-2 2-3 5-3 8h3v10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'],
-  transit:['Transit','<rect x="5" y="3" width="14" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M5 11h14M8 21l2-4M16 21l-2-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'],
-  note:['Note','<path d="M5 4h14v12l-4 4H5z M15 20v-4h4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>']
+// ── Event types: icon library + per-trip labels, colours and symbols ──
+const S = d => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+const ICONS = {
+  plane:'<path d="M2 13l20-6-6 13-3-5-5 3 1-4z" fill="currentColor"/>',
+  bed:S('M3 18V7M3 13h18v5M7 13V10h6a4 4 0 0 1 4 3'),
+  star:'<path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8z" fill="currentColor"/>',
+  food:S('M7 3v8M4 3v5a3 3 0 0 0 6 0V3M7 11v10M17 3c-2 2-3 5-3 8h3v10'),
+  train:'<rect x="5" y="3" width="14" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="2.2"/>' + S('M5 11h14M8 21l2-4M16 21l-2-4'),
+  note:S('M5 4h14v12l-4 4H5zM15 20v-4h4'),
+  pin:S('M12 21s-7-7.5-7-12a7 7 0 0 1 14 0c0 4.5-7 12-7 12z') + '<circle cx="12" cy="9" r="2.4" fill="currentColor"/>',
+  coffee:S('M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 10h2a2.5 2.5 0 0 1 0 5h-2M8 3v3M12 3v3'),
+  drink:S('M6 4h10l-1 16H7zM16 8h2a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-2.5'),
+  wine:S('M8 3h8l-.5 5a3.5 3.5 0 0 1-7 0zM12 12v8M8 21h8'),
+  bag:S('M5 8h14l-1 13H6zM9 8V6a3 3 0 0 1 6 0v2'),
+  museum:S('M3 9l9-5 9 5M5 9v9M9.5 9v9M14.5 9v9M19 9v9M3 20h18'),
+  castle:S('M4 21V8l2-1v2h2V6l2-1v2h4V5l2 1v3h2V7l2 1v13zM10 21v-4a2 2 0 0 1 4 0v4'),
+  church:S('M12 2v5M10 4h4M6 21V12l6-5 6 5v9M4 21h16M10 21v-4a2 2 0 0 1 4 0v4'),
+  camera:S('M4 8h3l2-3h6l2 3h3v11H4z') + '<circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" stroke-width="2.2"/>',
+  ticket:S('M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4zM14 7v10'),
+  music:S('M9 18V5l11-2v13M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zM20 16a3 3 0 1 1-3-3 3 3 0 0 1 3 3z'),
+  tree:S('M12 3l-5 8h3l-4 6h12l-4-6h3zM12 17v4'),
+  walk:'<circle cx="13" cy="4.5" r="1.8" fill="currentColor"/>' + S('M10 21l2-6 3 3v3M9 12l2-4 4 2 2 3M11 8l-3 2-1 3'),
+  car:S('M5 16h14v-4l-2-5H7l-2 5zM5 16v2M19 16v2M5 12h14M8 14h.01M16 14h.01'),
+  bus:S('M6 4h12a1 1 0 0 1 1 1v12H5V5a1 1 0 0 1 1-1zM5 11h14M8 17v3M16 17v3M8 14h.01M16 14h.01'),
+  boat:S('M3 17l2 3h14l2-3M5 17l1-6h12l1 6M12 4v7M12 4l5 4h-5'),
+  gift:S('M4 10h16v11H4zM3 7h18v3H3zM12 7v14M12 7c-1.5-3-5-3-5-1s3 1 5 1c2 0 5 1 5-1s-3.5-2-5 1'),
+  heart:S('M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z'),
+  sun:'<circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2.2"/>' + S('M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4'),
+  key:'<circle cx="8" cy="15" r="4" fill="none" stroke="currentColor" stroke-width="2.2"/>' + S('M11 12l9-9M17 6l3 3M15 8l2 2'),
 };
-const svg = t => `<svg viewBox="0 0 24 24" aria-hidden="true">${(ICON[t] || ICON.note)[1]}</svg>`;
+const DEF_TYPES = {
+  flight:{ label:'Flight', color:'#dc241f', icon:'plane' },
+  stay:{ label:'Stay', color:'#7b3fe4', icon:'bed' },
+  activity:{ label:'See & do', color:'#2547d0', icon:'star' },
+  food:{ label:'Food', color:'#e8590c', icon:'food' },
+  transit:{ label:'Transit', color:'#0b8a7a', icon:'train' },
+  note:{ label:'Note', color:'#6b7280', icon:'note' },
+};
+const okColor = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : null;
+function typesOf(t) {
+  const st = t?.styles || {}, o = {};
+  for (const k in DEF_TYPES) { const v = st[k] || {}; o[k] = { label: v.label || DEF_TYPES[k].label, color: okColor(v.color) || DEF_TYPES[k].color, icon: ICONS[v.icon] ? v.icon : DEF_TYPES[k].icon }; }
+  for (const [k, v] of Object.entries(st)) if (!DEF_TYPES[k] && v && v.label) o[k] = { label: v.label, color: okColor(v.color) || '#6b7280', icon: ICONS[v.icon] ? v.icon : 'pin', custom: true };
+  return o;
+}
+const tkey = k => typesOf(cur())[k] ? k : 'note';
+const ty = k => typesOf(cur())[tkey(k)];
+const tcol = k => `--tc:${ty(k).color}`;
+const iconSvg = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.pin}</svg>`;
+const svg = k => iconSvg(ty(k).icon);
 const pad = n => String(n).padStart(2, '0');
 const iso = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 const parse = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
@@ -40,7 +81,7 @@ let me = null, trips = [], items = [], members = [], profiles = [], loaded = fal
 let curId = null, view = null, editing = null, undoFn = null, channel = null;
 try { curId = localStorage.getItem('wp.trip'); } catch (e) {}
 
-const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{} });
+const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{}, styles:r.type_styles||{} });
 const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at, pos:r.pos, lat:r.lat ?? null, lng:r.lng ?? null });
 const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done, pos:i.pos ?? null, lat:i.lat ?? null, lng:i.lng ?? null });
 
@@ -239,14 +280,14 @@ function render() {
       days.map(d => dayTile(d, its.filter(i => i.day === d).sort(byPos), td, w, openSet.has(d))).join('');
   }
   else if (view === 'map') body = mapView(t, days, its);
-  else if (view === 'ideas') { const l = its.filter(i => !i.day).sort(byPos); body = `<div class="dhead"><div class="dbadge idea">${svg('note')}</div><div class="dh"><h2>Ideas</h2><p class="dtitle">Not on a day yet. Tap one to schedule it.</p></div></div>` + (l.length ? `<ol class="tl">${l.map(card).join('')}</ol>` : emptyBox('No ideas saved', 'Park places you might visit here, then move them onto a day.', w ? '' : undefined)); }
+  else if (view === 'ideas') { const l = its.filter(i => !i.day).sort(byPos); body = `<div class="dhead"><div class="dbadge idea">${iconSvg('note')}</div><div class="dh"><h2>Ideas</h2><p class="dtitle">Not on a day yet. Tap one to schedule it.</p></div></div>` + (l.length ? `<ol class="tl">${l.map(card).join('')}</ol>` : emptyBox('No ideas saved', 'Park places you might visit here, then move them onto a day.', w ? '' : undefined)); }
   else body = dayBlock(view, its.filter(i => i.day === view).sort(byPos), td, false, w);
 
   const route = `<svg class="route" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true"><path d="M10 140 C 180 10, 420 10, 590 120" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="2 10" stroke-linecap="round"/><circle cx="10" cy="140" r="6" fill="currentColor"/><circle cx="590" cy="120" r="9" fill="none" stroke="currentColor" stroke-width="3"/></svg>`;
   app.innerHTML = `<section class="hero">${route}<div class="in hero-in">
       <div class="htxt">${t.place ? `<p class="where"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/><circle cx="12" cy="9" r="2.6" fill="var(--hero)"/></svg>${esc(t.place)}</p>` : ''}<h1>${esc(t.name)}</h1>
         <p class="when">${fmt(t.start,{weekday:'short',month:'long',day:'numeric'})} – ${fmt(t.end,{weekday:'short',month:'long',day:'numeric',year:'numeric'})}</p>
-        <div class="hacts">${w ? `<button class="hbtn" id="editTrip">Edit trip</button>` : ''}${role}</div>${paxStrip(t)}</div>
+        <div class="hacts">${w ? `<button class="hbtn" id="editTrip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Trip settings</button>` : ''}${role}</div>${paxStrip(t)}</div>
       <div class="stats">${stats}</div></div></section>
     <nav class="days" aria-label="Days"><div class="in days-in">${strip}</div></nav>
     <div class="in layout"><aside class="side" aria-label="Days">${side}</aside><div class="mainc">${body}</div></div>`;
@@ -315,7 +356,7 @@ function mapView(t, days, its) {
   const fchip = (id, label) => `<button class="mchip${mapDay === id ? ' on' : ''}" data-mf="${esc(id)}">${label}</button>`;
   const filters = fchip('all', 'All days') + days.map(d => its.some(i => i.day === d && i.lat != null) ? fchip(d, fmt(d, {weekday:'short', month:'short', day:'numeric'})) : '').join('');
   let num = 0, lastDay = '';
-  const list = pins.map(i => { if (mapDay === 'all' && i.day !== lastDay) { lastDay = i.day; num = 0; } num++; return `<button class="mrow" data-pin="${esc(i.id)}"><span class="mnum ${ICON[i.type] ? i.type : 'note'}">${mapDay === 'all' ? '' : num}</span><span class="mx"><strong>${esc(i.title)}</strong><em>${mapDay === 'all' ? fmt(i.day, {weekday:'short', month:'short', day:'numeric'}) : ''}${i.start ? (mapDay === 'all' ? ' · ' : '') + esc(t12(i.start)) : ''}</em></span></button>`; }).join('');
+  const list = pins.map(i => { if (mapDay === 'all' && i.day !== lastDay) { lastDay = i.day; num = 0; } num++; return `<button class="mrow" data-pin="${esc(i.id)}"><span class="mnum" style="${tcol(i.type)}">${mapDay === 'all' ? '' : num}</span><span class="mx"><strong>${esc(i.title)}</strong><em>${mapDay === 'all' ? fmt(i.day, {weekday:'short', month:'short', day:'numeric'}) : ''}${i.start ? (mapDay === 'all' ? ' · ' : '') + esc(t12(i.start)) : ''}</em></span></button>`; }).join('');
   const title = mapDay === 'all' ? 'Every stop' : `${fmt(mapDay, {weekday:'long', month:'long', day:'numeric'})}`;
   const sub = mapDay !== 'all' && cur()?.titles?.[mapDay] ? `<p class="dtitle">${esc(cur().titles[mapDay])}</p>` : `<p class="dtitle">${pins.length} place${pins.length == 1 ? '' : 's'} on the map${mapDay === 'all' ? ' · pick a day to see its route' : ''}</p>`;
   let total = 0; if (mapDay !== 'all') for (let k = 1; k < pins.length; k++) total += hav(pins[k-1], pins[k]);
@@ -348,8 +389,8 @@ async function initMap(t, days, its) {
   const marks = {}; let num = 0, lastDay = '';
   for (const i of pins) {
     if (i.day !== lastDay) { lastDay = i.day; num = 0; } num++;
-    const tp = ICON[i.type] ? i.type : 'note';
-    const icon = L.divIcon({ className: '', html: `<span class="pin ${tp}${mapDay === 'all' ? ' small' : ''}">${mapDay === 'all' ? '' : num}</span>`, iconSize: mapDay === 'all' ? [16, 16] : [30, 30], iconAnchor: mapDay === 'all' ? [8, 8] : [15, 15] });
+    const tp = tkey(i.type);
+    const icon = L.divIcon({ className: '', html: `<span class="pin${mapDay === 'all' ? ' small' : ''}" style="${tcol(tp)}">${mapDay === 'all' ? '' : num}</span>`, iconSize: mapDay === 'all' ? [16, 16] : [30, 30], iconAnchor: mapDay === 'all' ? [8, 8] : [15, 15] });
     const m = L.marker([i.lat, i.lng], { icon, title: i.title }).addTo(lmap);
     const pop = document.createElement('div'); pop.className = 'mpop';
     const h = document.createElement('strong'); h.textContent = i.title; pop.appendChild(h);
@@ -383,7 +424,7 @@ function dayTile(d, l, td, w, open) {
   const title = cur()?.titles?.[d] || '';
   const timed = l.filter(i => i.start).map(i => i.start).sort();
   const span = timed.length ? `${t12(timed[0])}${timed.length > 1 ? ' – ' + t12(timed[timed.length - 1]) : ''}` : '';
-  const prev = l.slice(0, 4).map(i => `<span class="pv ${ICON[i.type] ? i.type : 'note'}"><i></i>${esc(i.title)}</span>`).join('') + (l.length > 4 ? `<span class="pvmore">+${l.length - 4} more</span>` : '');
+  const prev = l.slice(0, 4).map(i => `<span class="pv" style="${tcol(i.type)}"><i></i>${esc(i.title)}</span>`).join('') + (l.length > 4 ? `<span class="pvmore">+${l.length - 4} more</span>` : '');
   const chev = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const list = timeline(l, d, td);
   return `<details class="dtile${d === td ? ' istoday' : ''}${l.length ? '' : ' empty-day'}" data-day="${esc(d)}"${open ? ' open' : ''}>
@@ -404,11 +445,11 @@ function dayBlock(d, l, td, compact, w) {
   return head + `<ol class="tl">${timeline(l, d, td)}</ol>`;
 }
 function card(i) {
-  const tp = ICON[i.type] ? i.type : 'note', t = cur();
+  const tp = tkey(i.type), t = cur();
   const map = i.place ? `<a class="maplink" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.place)}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/></svg>${esc(i.place)}</a>` : '';
   const link = /^https?:\/\//.test(i.link || '') ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Website</a>` : '';
   const meta = [i.conf ? `<span class="tag">Conf. <b>${esc(i.conf)}</b></span>` : '', parseFloat(i.cost) ? `<span class="tag">${esc(money(parseFloat(i.cost), t?.cur))}</span>` : '', link].filter(Boolean).join('');
-  return `<li class="it ${tp}${i.done ? ' done' : ''}"><div class="time">${i.start ? esc(t12(i.start)) : ''}${i.end ? `<small>to ${esc(t12(i.end))}</small>` : ''}</div><div class="dot">${svg(tp)}</div><button class="card" data-id="${esc(i.id)}"><span class="tlabel">${ICON[tp][0]}</span><h3>${esc(i.title)}</h3>${map}${i.notes ? `<p>${esc(i.notes)}</p>` : ''}${meta ? `<div class="tags">${meta}</div>` : ''}</button></li>`;
+  return `<li class="it ${tp}${i.done ? ' done' : ''}" style="${tcol(tp)}"><div class="time">${i.start ? esc(t12(i.start)) : ''}${i.end ? `<small>to ${esc(t12(i.end))}</small>` : ''}</div><div class="dot">${svg(tp)}</div><button class="card" data-id="${esc(i.id)}"><span class="tlabel">${esc(ty(tp).label)}</span><h3>${esc(i.title)}</h3>${map}${i.notes ? `<p>${esc(i.notes)}</p>` : ''}${meta ? `<div class="tags">${meta}</div>` : ''}</button></li>`;
 }
 
 $('#topMap').onclick = () => {
@@ -424,7 +465,7 @@ function closeSheets() { document.querySelectorAll('.scrim').forEach(s => s.clas
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = closeSheets);
 document.querySelectorAll('.scrim').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); });
-$('#typePick').innerHTML = Object.entries(ICON).map(([k,[l]]) => `<label><input type="radio" name="type" value="${k}">${svg(k)}${l}</label>`).join('');
+function renderTypePick() { $('#typePick').innerHTML = Object.entries(typesOf(cur())).map(([k, v]) => `<label style="--tc:${v.color}"><input type="radio" name="type" value="${esc(k)}">${iconSvg(v.icon)}${esc(v.label)}</label>`).join(''); }
 
 function openItem(i, day) {
   const t = cur(), w = canEdit(t);
@@ -435,7 +476,8 @@ function openItem(i, day) {
   const v = i || { type:'activity', day: day ?? ((view === 'all' || view === 'ideas') ? '' : view) };
   for (const k of ['title','start','end','place','conf','cost','link','notes']) f[k].value = v[k] ?? '';
   f.day.value = v.day ?? ''; f.done.checked = !!v.done;
-  f.querySelector(`input[name=type][value="${ICON[v.type] ? v.type : 'note'}"]`).checked = true;
+  renderTypePick();
+  f.querySelector(`input[name=type][value="${tkey(v.type)}"]`).checked = true;
   $('#delItem').hidden = !i || !w;
   $('#moveBox').hidden = !i || !w;
   f.querySelector('[type=submit]').hidden = !w;
@@ -473,17 +515,47 @@ $('#delItem').onclick = async () => {
 
 function openTrip(t) {
   const f = $('#tripForm'); editing = t || null;
-  $('#tripH').textContent = t ? 'Edit trip' : 'New trip';
+  $('#tripH').textContent = t ? 'Trip settings' : 'New trip';
+  tsDraft = t ? JSON.parse(JSON.stringify(typesOf(t))) : null; tsOpenIcon = null; renderTypeEdit();
   f.name.value = t?.name || ''; f.place.value = t?.place || ''; f.start.value = t?.start || ''; f.end.value = t?.end || ''; f.cur.value = t ? t.cur : '£';
   $('#delTrip').hidden = !t || !isOwner(t);
   openSheet('#tripScrim');
 }
 $('#newTrip').onclick = () => openTrip();
 
+let tsDraft = null, tsOpenIcon = null;
+function renderTypeEdit() {
+  const box = $('#typeEdit');
+  if (!tsDraft) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  const inUse = k => items.some(i => i.trip === editing?.id && i.type === k);
+  box.innerHTML = `<h3>Event types</h3><p class="tag" style="margin:0;white-space:normal">Rename a type, pick its colour, or tap its symbol to choose another. Changes apply to everyone on this trip.</p>
+    ${Object.entries(tsDraft).map(([k, v]) => `<div class="trow" data-k="${esc(k)}">
+      <button type="button" class="ticon" style="--tc:${esc(v.color)}" data-icon="${esc(k)}" aria-label="Change symbol for ${esc(v.label)}">${iconSvg(v.icon)}</button>
+      <input class="tname" value="${esc(v.label)}" maxlength="30" aria-label="Name" data-lbl="${esc(k)}">
+      <input type="color" value="${esc(v.color)}" aria-label="Colour for ${esc(v.label)}" data-col="${esc(k)}">
+      ${DEF_TYPES[k] ? `<button type="button" class="ghost sm" data-reset="${esc(k)}" title="Back to the original">Reset</button>` : `<button type="button" class="ghost sm" data-del="${esc(k)}">${inUse(k) ? 'Delete…' : 'Delete'}</button>`}
+      ${tsOpenIcon === k ? `<div class="igrid">${Object.keys(ICONS).map(n => `<button type="button" class="${n === v.icon ? 'on' : ''}" data-pick="${esc(n)}" aria-label="${esc(n)}" style="--tc:${esc(v.color)}">${iconSvg(n)}</button>`).join('')}</div>` : ''}
+    </div>`).join('')}
+    <div class="acts" style="margin-top:4px"><button type="button" class="ghost" id="addType">+ Add a type</button></div>`;
+  box.querySelectorAll('[data-icon]').forEach(b => b.onclick = () => { tsOpenIcon = tsOpenIcon === b.dataset.icon ? null : b.dataset.icon; renderTypeEdit(); });
+  box.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { tsDraft[tsOpenIcon].icon = b.dataset.pick; tsOpenIcon = null; renderTypeEdit(); });
+  box.querySelectorAll('[data-lbl]').forEach(inp => inp.oninput = () => { tsDraft[inp.dataset.lbl].label = inp.value; });
+  box.querySelectorAll('[data-col]').forEach(inp => inp.oninput = () => { tsDraft[inp.dataset.col].color = inp.value; const r = inp.closest('.trow'); r.querySelectorAll('.ticon,.igrid button').forEach(x => x.style.setProperty('--tc', inp.value)); });
+  box.querySelectorAll('[data-reset]').forEach(b => b.onclick = () => { tsDraft[b.dataset.reset] = { ...DEF_TYPES[b.dataset.reset] }; renderTypeEdit(); });
+  box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    const k = b.dataset.del;
+    if (inUse(k) && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Its plans become Notes — tap again'; return; }
+    delete tsDraft[k]; renderTypeEdit();
+  });
+  $('#addType').onclick = () => { const k = 'c' + Date.now().toString(36); tsDraft[k] = { label: 'New type', color: '#0e7490', icon: 'pin' }; tsOpenIcon = k; renderTypeEdit(); const inp = box.querySelector(`[data-lbl="${k}"]`); if (inp) { inp.focus(); inp.select(); } };
+}
+
 $('#tripForm').onsubmit = async e => {
   e.preventDefault();
   const f = e.target; let s = f.start.value, en = f.end.value; if (en < s) [s, en] = [en, s];
   const row = { name:f.name.value.trim(), place:f.place.value.trim() || null, start_date:s, end_date:en, cur:f.cur.value.trim() };
+  if (editing && tsDraft) { const out = {}; for (const [k, v] of Object.entries(tsDraft)) { if (!v.label?.trim()) continue; out[k] = { label: v.label.trim().slice(0, 30), color: okColor(v.color) || '#6b7280', icon: ICONS[v.icon] ? v.icon : 'pin' }; } row.type_styles = out; }
   const was = editing; closeSheets();
   if (was) {
     const { error } = await sb.from('trips').update(row).eq('id', was.id);

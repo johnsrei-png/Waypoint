@@ -285,3 +285,23 @@ textarea{min-height:84px;resize:vertical}
 .topmap.on .ic-list{display:block}
 .topmap.on{background:var(--transit);color:#fff;border-color:var(--transit)}
 @media(max-width:560px){.topmap .lbl{display:none}.topmap{padding:0;justify-content:center}}
+
+/* trip settings: event types */
+.hbtn{display:inline-flex;align-items:center;gap:8px}.hbtn svg{width:18px;height:18px}
+.trow{display:grid;grid-template-columns:44px minmax(0,1fr) 48px auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.trow:last-of-type{border-bottom:0}
+.ticon{width:44px;height:44px;border-radius:50%;border:0;background:var(--tc);color:#fff;display:grid;place-items:center;padding:0}
+.ticon svg{width:20px;height:20px}
+.ticon:hover{box-shadow:0 0 0 3px color-mix(in srgb,var(--tc) 35%,transparent)}
+.tname{min-height:44px}
+.trow input[type=color]{width:48px;height:44px;padding:3px;border-radius:10px;cursor:pointer}
+.igrid{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;background:var(--bg);border-radius:14px;padding:8px}
+.igrid button{height:44px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--tc);display:grid;place-items:center}
+.igrid button svg{width:22px;height:22px}
+.igrid button.on{background:var(--tc);color:#fff;border-color:var(--tc)}
+.types label{--tc:var(--ink)}
+.types label svg{color:var(--tc)}
+.types label:has(input:checked){background:var(--tc);border-color:var(--tc);color:#fff}
+.types label:has(input:checked) svg{color:#fff}
+.pv i{background:var(--tc)}
+@media(max-width:480px){.trow{grid-template-columns:44px minmax(0,1fr) 44px}.trow [data-reset],.trow [data-del]{grid-column:2/-1;justify-self:start}}
