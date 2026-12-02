@@ -342,8 +342,8 @@ async function initMap(t, days, its) {
   el.innerHTML = '';
   if (lmap) { try { mapState = { c: lmap.getCenter(), z: lmap.getZoom(), day: mapState?.day }; lmap.remove(); } catch (e) {} }
   lmap = L.map(el, { zoomControl: true, scrollWheelZoom: true });
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd',
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>' }).addTo(lmap);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(lmap);
   const pins = its.filter(i => i.day && i.lat != null && (mapDay === 'all' || i.day === mapDay)).sort((a, b) => a.day.localeCompare(b.day) || byPos(a, b));
   const marks = {}; let num = 0, lastDay = '';
   for (const i of pins) {
