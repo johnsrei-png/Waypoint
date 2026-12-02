@@ -677,3 +677,19 @@ body.ovopen{overflow:hidden}
 .lx{opacity:.6;font-size:18px}
 .lgrp h3 .lk{width:15px;height:15px}
 @media(max-width:560px){.ladd{grid-template-columns:minmax(0,1fr) auto}.ladd button[type=submit]{grid-column:auto}.lrow{grid-template-columns:28px minmax(0,1fr) 32px}.lfor,.lppl{grid-column:2;grid-row:2}}
+
+/* lodging / home base */
+.leg.home .legtxt b{color:var(--ink)}
+.homeic{justify-self:center;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--ink);color:var(--panel);z-index:1}
+.homeic:empty{background:none}
+.homeic svg{width:15px;height:15px}
+.homeic.big{width:40px;height:40px}.homeic.big svg{width:22px;height:22px}
+.homeend{display:grid;grid-template-columns:84px 36px minmax(0,1fr);align-items:center;margin:2px 0 4px}
+.homeend .legtxt{margin-left:12px;font-size:13px;color:var(--mute);font-weight:600}
+.tag.homedist{display:inline-flex;align-items:center;gap:4px}.tag.homedist svg{width:13px;height:13px}
+.card.hasphoto .tag.homedist{color:#fff}
+.stayln{display:flex;align-items:center;gap:5px;margin:4px 0 0;font-size:14px;color:var(--mute)}.stayln svg{width:15px;height:15px}.stayln b{color:var(--ink);font-weight:600}
+.pin.homepin{background:#111827;width:32px;height:32px}.pin.homepin svg{width:17px;height:17px}
+.lrowe{display:grid;grid-template-columns:40px minmax(0,1fr) 32px;gap:10px;align-items:start;padding:8px 0;border-bottom:1px solid var(--line)}
+.lfields{display:grid;gap:8px}
+@media(max-width:560px){.homeend{grid-template-columns:66px 32px minmax(0,1fr)}}

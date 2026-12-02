@@ -249,7 +249,7 @@ let me = null, trips = [], items = [], members = [], profiles = [], bookings = [
 let curId = null, view = null, editing = null, undoFn = null, channel = null;
 try { curId = localStorage.getItem('wp.trip'); } catch (e) {}
 
-const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{}, styles:r.type_styles||{} });
+const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{}, styles:r.type_styles||{}, lodging:Array.isArray(r.lodging) ? r.lodging : null });
 const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at, pos:r.pos, lat:r.lat ?? null, lng:r.lng ?? null, photo:r.photo_path || '' });
 const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done, pos:i.pos ?? null, lat:i.lat ?? null, lng:i.lng ?? null, photo_path:i.photo || null });
 
@@ -536,8 +536,34 @@ function legHtml(a, b) {
   return `<li class="leg${km > 2.5 ? ' far' : ''}"><span></span><span class="legline"></span><span class="legtxt"><b>${fmtDist(km)}</b> · ${how}${km >= 0.05 ? ` · <a href="${dir}" target="_blank" rel="noopener">Directions</a>` : ''}</span></li>`;
 }
 // Timeline for a day: cards, a "Now" marker today, and the distance between consecutive mapped stops.
+// ── Lodging: where you sleep each night → home base for each day ──
+const HOUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5M10 20v-5h4v5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function lodgingOf(t) {
+  if (!t) return [];
+  if (Array.isArray(t.lodging) && t.lodging.length) return t.lodging.filter(x => x.from && x.to);
+  // until it's set in Trip settings, work it out from "Check in: …" / "Check out: …" plans
+  const its = items.filter(i => i.trip === t.id && i.type === 'stay' && i.day);
+  return its.filter(i => /^check.?in:?\s*/i.test(i.title)).map(i => {
+    const name = i.title.replace(/^check.?in:?\s*/i, '').trim();
+    const out = its.find(o => /^check.?out:?\s*/i.test(o.title) && o.title.replace(/^check.?out:?\s*/i, '').trim().toLowerCase() === name.toLowerCase() && o.day > i.day);
+    return { id: i.id, name, address: i.place, lat: i.lat, lng: i.lng, from: i.day, to: out?.day || t.end, derived: true };
+  });
+}
+const nightBase = (t, d) => lodgingOf(t).find(x => x.from <= d && d < x.to) || null;         // where you sleep after day d
+const morningBase = (t, d) => lodgingOf(t).find(x => x.from < d && d <= x.to) || null;       // where you woke up on day d
+const homeShort = h => (h?.name || 'home').replace(/,.*$/, '');
+function homeLeg(from, to, dir, home) {
+  const km = hav(from, to); if (km < 0.05 || km > 300) return '';
+  const walkMin = Math.round(km * 1.3 / 4.8 * 60), how = km <= 2.5 ? `~${Math.max(1, walkMin)} min walk` : km <= 40 ? 'Transit or taxi' : 'Long trip — train or car';
+  const url = `https://www.google.com/maps/dir/?api=1&origin=${from.lat},${from.lng}&destination=${to.lat},${to.lng}&travelmode=${km <= 2.5 ? 'walking' : 'transit'}`;
+  return `<li class="leg home${km > 2.5 ? ' far' : ''}"><span></span><span class="legline"></span><span class="legtxt">${dir === 'out' ? `From <b>${esc(homeShort(home))}</b>` : `Back to <b>${esc(homeShort(home))}</b>`} · <b>${fmtDist(km)}</b> · ${how} · <a href="${url}" target="_blank" rel="noopener">Directions</a></span></li>`;
+}
 function timeline(l, d, td) {
-  let html = '', nowDone = d !== td, prev = null; const n = new Date(), nowT = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
+  const t = cur(), mb = morningBase(t, d), nb = nightBase(t, d), mapped = l.filter(i => i.lat != null && i.type !== 'flight');
+  let html = '', nowDone = d !== td, prev = null;
+  const startHome = mb && mb.lat != null ? mb : null, endHome = nb && nb.lat != null ? nb : null;
+  const homeRow = (h, word) => `<li class="homeend"><span></span><span class="homeic">${HOUSE}</span><span class="legtxt">${word} at ${esc(homeShort(h))}</span></li>`;
+  if (startHome && mapped.length) { html += homeRow(startHome, 'Morning'); if (hav(startHome, mapped[0]) >= 0.05) html += homeLeg(startHome, mapped[0], 'out', startHome); } const n = new Date(), nowT = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
   for (const i of l) {
     const here = i.lat != null && i.lng != null;
     if (here && prev) { const km = hav(prev, i); if (km < 300 && !(prev.type === 'flight' && km > 100)) html += legHtml(prev, i); }
@@ -545,6 +571,8 @@ function timeline(l, d, td) {
     html += card(i);
     if (here) prev = i;
   }
+  const lastStop = mapped[mapped.length - 1];
+  if (endHome && lastStop && !l.slice(l.indexOf(lastStop) + 1).some(i => i.type === 'flight')) { if (hav(endHome, lastStop) >= 0.05) html += homeLeg(lastStop, endHome, 'back', endHome); html += homeRow(endHome, 'Night'); }
   return html;
 }
 // Find coordinates for an address (OpenStreetMap Nominatim, then Photon as a fallback).
@@ -577,7 +605,7 @@ function mapView(t, days, its) {
   const list = pins.map(i => { if (mapDay === 'all' && i.day !== lastDay) { lastDay = i.day; num = 0; } num++; return `<button class="mrow" data-pin="${esc(i.id)}"><span class="mnum" style="${tcol(i.type)}">${mapDay === 'all' ? '' : num}</span><span class="mx"><strong>${esc(i.title)}</strong><em>${mapDay === 'all' ? fmt(i.day, {weekday:'short', month:'short', day:'numeric'}) : ''}${i.start ? (mapDay === 'all' ? ' · ' : '') + esc(t12(i.start)) : ''}</em></span></button>`; }).join('');
   const title = mapDay === 'all' ? 'Every stop' : `${fmt(mapDay, {weekday:'long', month:'long', day:'numeric'})}`;
   const sub = mapDay !== 'all' && cur()?.titles?.[mapDay] ? `<p class="dtitle">${esc(cur().titles[mapDay])}</p>` : `<p class="dtitle">${pins.length} place${pins.length == 1 ? '' : 's'} on the map${mapDay === 'all' ? ' · pick a day to see its route' : ''}</p>`;
-  let total = 0; if (mapDay !== 'all') for (let k = 1; k < pins.length; k++) total += hav(pins[k-1], pins[k]);
+  let total = 0; if (mapDay !== 'all') { const mb = morningBase(t, mapDay), nb = nightBase(t, mapDay), g = pins.filter(i => i.type !== 'flight'); const path = [...(mb?.lat != null && g.length ? [mb] : []), ...g, ...(nb?.lat != null && g.length ? [nb] : [])]; for (let k = 1; k < path.length; k++) total += hav(path[k-1], path[k]); }
   return `<div class="dhead"><div class="dbadge idea map">${'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg>'}</div><div class="dh"><h2>${title}</h2>${sub}</div>${total ? `<span class="dcount">${fmtDist(total)} route</span>` : ''}</div>
     <div class="mfilters">${filters}</div>
     <div class="mapwrap"><div id="map" role="region" aria-label="Map of stops"><p class="status" style="padding:20px">Loading map…</p></div><div class="mlist">${list || '<p class="status" style="padding:12px">No mapped places yet.</p>'}</div></div>
@@ -616,7 +644,14 @@ async function initMap(t, days, its) {
     const b = document.createElement('button'); b.className = 'link'; b.textContent = 'Open details'; b.onclick = () => openItem(i); pop.appendChild(b);
     m.bindPopup(pop); marks[i.id] = m;
   }
-  if (mapDay !== 'all' && pins.length > 1) L.polyline(pins.map(i => [i.lat, i.lng]), { color: '#0019a8', weight: 3, opacity: .7, dashArray: '6 8' }).addTo(lmap);
+  const homes = mapDay === 'all' ? lodgingOf(t) : [morningBase(t, mapDay), nightBase(t, mapDay)].filter(Boolean);
+  const seenH = new Set();
+  for (const h of homes) { if (h.lat == null || seenH.has(h.name)) continue; seenH.add(h.name);
+    L.marker([h.lat, h.lng], { icon: L.divIcon({ className: '', html: `<span class="pin homepin">${HOUSE}</span>`, iconSize: [32, 32], iconAnchor: [16, 16] }), title: h.name, zIndexOffset: -100 }).addTo(lmap).bindPopup(`<div class="mpop"><strong>${esc(h.name)}</strong><span>${fmt(h.from, {month:'short', day:'numeric'})} – ${fmt(h.to, {month:'short', day:'numeric'})}</span></div>`); }
+  if (mapDay !== 'all') { const mb = morningBase(t, mapDay), nb = nightBase(t, mapDay), ground = pins.filter(i => i.type !== 'flight');
+    const path = [...(mb?.lat != null && ground.length ? [mb] : []), ...ground, ...(nb?.lat != null && ground.length ? [nb] : [])];
+    if (path.length > 1) L.polyline(path.map(i => [i.lat, i.lng]), { color: '#0019a8', weight: 3, opacity: .7, dashArray: '6 8' }).addTo(lmap); }
+  if (false) L.polyline(pins.map(i => [i.lat, i.lng]), { color: '#0019a8', weight: 3, opacity: .7, dashArray: '6 8' }).addTo(lmap);
   if (mapState && mapState.day === mapDay) lmap.setView(mapState.c, mapState.z);
   else if (pins.length) {
     // In "All days", frame where most stops are (ignore far-off airports at home).
@@ -885,7 +920,7 @@ function todayView(t, days, its, w) {
   // leave-by: walking time from the previous mapped stop today, or from where you're staying
   let leave = '';
   if (next && next.lat != null) {
-    const k = l.indexOf(next), prev = [...l.slice(0, k)].reverse().find(i => i.lat != null && i.type !== 'flight') || stayFor(d);
+    const k = l.indexOf(next), home = morningBase(t, d) || nightBase(t, d), prev = [...l.slice(0, k)].reverse().find(i => i.lat != null && i.type !== 'flight') || (home && home.lat != null ? { ...home, title: home.name } : null);
     if (prev && prev.id !== next.id) {
       const km = hav(prev, next), walk = Math.round(km * 1.3 / 4.8 * 60), by = toMin(next.start) - (km <= 2.5 ? walk : Math.round(km * 4 + 15)) - 5;
       const how = km <= 2.5 ? `${walk} min walk` : 'about ' + Math.round(km * 4 + 15) + ' min by transit or taxi';
@@ -1072,8 +1107,9 @@ function dayTile(d, l, td, w, open) {
 function emptyBox(h, p, d) { return `<div class="empty"><strong>${h}</strong>${p}${d !== undefined ? `<div style="margin-top:12px"><button class="ghost" data-add="${esc(d)}">+ Add something</button></div>` : ''}</div>`; }
 function dayBlock(d, l, td, compact, w) {
   const title = cur()?.titles?.[d] || '';
+  const stayLine = (() => { const nb = nightBase(cur(), d); return nb ? `<p class="stayln">${HOUSE}Staying at <b>${esc(homeShort(nb))}</b>${morningBase(cur(), d) && morningBase(cur(), d).name !== nb.name ? ` · moving from ${esc(homeShort(morningBase(cur(), d)))}` : ''}</p>` : ''; })();
   const sub = title ? `<p class="dtitle">${esc(title)}${w ? ` <button class="link" data-title="${esc(d)}">Edit</button>` : ''}</p>` : (w ? `<p class="dtitle"><button class="link" data-title="${esc(d)}">+ Name this day</button></p>` : '');
-  const head = `<div class="dhead${d === td ? ' istoday' : ''}"><div class="dbadge"><small>${fmt(d,{month:'short'})}</small><b>${fmt(d,{day:'numeric'})}</b></div><div class="dh"><h2>${fmt(d,{weekday:'long'})}${d === td ? ' <span class="pill">Today</span>' : ''}${wxChip(d)}</h2>${sub}</div>${l.length ? `<span class="dcount">${l.length} plan${l.length == 1 ? '' : 's'}${l.some(i => i.lat != null) ? ` · <a href="#" data-mapday="${esc(d)}">Map</a>` : ''}</span>` : ''}</div>`;
+  const head = `<div class="dhead${d === td ? ' istoday' : ''}"><div class="dbadge"><small>${fmt(d,{month:'short'})}</small><b>${fmt(d,{day:'numeric'})}</b></div><div class="dh"><h2>${fmt(d,{weekday:'long'})}${d === td ? ' <span class="pill">Today</span>' : ''}${wxChip(d)}</h2>${sub}${stayLine}</div>${l.length ? `<span class="dcount">${l.length} plan${l.length == 1 ? '' : 's'}${l.some(i => i.lat != null) ? ` · <a href="#" data-mapday="${esc(d)}">Map</a>` : ''}</span>` : ''}</div>`;
   if (!l.length) return head + (compact ? `<p class="free">Nothing planned${w ? ` · <a href="#" data-add="${esc(d)}">add something</a>` : ''}</p>` : emptyBox('A free day', 'Nothing planned yet.', w ? d : undefined));
   return head + `<ol class="tl">${timeline(l, d, td)}</ol>`;
 }
@@ -1082,7 +1118,9 @@ function card(i) {
   const map = i.place ? `<a class="maplink" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.place)}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/></svg>${esc(i.place)}</a>` : '';
   const link = /^https?:\/\//.test(i.link || '') ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Website</a>` : '';
   const bks = bookings.filter(b => b.item === i.id);
-  const meta = [bks.length ? `<span class="tktag" data-book="${esc(bks[0].id)}" role="link"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.ticket}</svg>${bks.length > 1 ? bks.length + ' tickets' : 'Tickets'}</span>` : '', i.conf ? `<span class="tag">Conf. <b>${esc(i.conf)}</b></span>` : '', parseFloat(i.cost) ? `<span class="tag">${esc(money(parseFloat(i.cost), t?.cur))}</span>` : '', link].filter(Boolean).join('');
+  const hb = i.day && i.lat != null && i.type !== 'flight' && i.type !== 'stay' ? (nightBase(t, i.day) || morningBase(t, i.day)) : null;
+  const hk = hb && hb.lat != null ? hav(hb, i) : null;
+  const meta = [hk != null && hk >= 0.05 && hk < 300 ? `<span class="tag homedist" title="From ${esc(hb.name)}">${HOUSE}${fmtDist(hk)} from ${esc(homeShort(hb))}</span>` : '', bks.length ? `<span class="tktag" data-book="${esc(bks[0].id)}" role="link"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.ticket}</svg>${bks.length > 1 ? bks.length + ' tickets' : 'Tickets'}</span>` : '', i.conf ? `<span class="tag">Conf. <b>${esc(i.conf)}</b></span>` : '', parseFloat(i.cost) ? `<span class="tag">${esc(money(parseFloat(i.cost), t?.cur))}</span>` : '', link].filter(Boolean).join('');
   const pu = photoUrl(i.photo);
   return `<li class="it ${tp}${i.done ? ' done' : ''}" style="${tcol(tp)}"><div class="time">${i.start ? esc(t12(i.start)) : ''}${i.end ? `<small>to ${esc(t12(i.end))}</small>` : ''}</div><div class="dot">${svg(tp)}</div><button class="card${pu ? ' hasphoto' : ''}" data-id="${esc(i.id)}"${pu ? ` style="--img:url(&quot;${esc(pu)}&quot;)"` : ''}><span class="tlabel">${esc(ty(tp).label)}${i.done ? ' · Done' : ''}</span><h3>${esc(i.title)}</h3>${map}${i.notes ? `<p>${esc(i.notes)}</p>` : ''}${meta ? `<div class="tags">${meta}</div>` : ''}</button></li>`;
 }
@@ -1531,13 +1569,32 @@ function openTrip(t) {
   const f = $('#tripForm'); editing = t || null;
   $('#tripH').textContent = t ? 'Trip settings' : 'New trip';
   tsDraft = t ? JSON.parse(JSON.stringify(typesOf(t))) : null; tsOpenIcon = null; renderTypeEdit();
+  lodgeDraft = t ? JSON.parse(JSON.stringify(Array.isArray(t.lodging) && t.lodging.length ? t.lodging : [])) : null; lodgeSuggest = t ? lodgingOf(t).filter(x => x.derived) : []; renderLodgeEdit();
   f.name.value = t?.name || ''; f.place.value = t?.place || ''; f.start.value = t?.start || ''; f.end.value = t?.end || ''; f.cur.value = t ? t.cur : '£';
   $('#delTrip').hidden = !t || !isOwner(t);
   openSheet('#tripScrim');
 }
 $('#newTrip').onclick = () => openTrip();
 
-let tsDraft = null, tsOpenIcon = null;
+let tsDraft = null, tsOpenIcon = null, lodgeDraft = null, lodgeSuggest = [];
+function renderLodgeEdit() {
+  const box = $('#lodgeEdit'), t = editing;
+  if (!lodgeDraft || !t) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  const dayOpts = sel => { const ds = daysOf(t), extra = []; const prev = new Date(parse(t.start)); prev.setDate(prev.getDate() - 1); const nx = new Date(parse(t.end)); nx.setDate(nx.getDate() + 1);
+    return [iso(prev), ...ds, iso(nx)].map(d => `<option value="${d}"${d === sel ? ' selected' : ''}>${fmt(d, {weekday:'short', month:'short', day:'numeric'})}</option>`).join(''); };
+  box.innerHTML = `<h3>Where you’re staying</h3><p class="tag" style="margin:0;white-space:normal">Add each place you’ll sleep. Each day’s plans then show distances from that day’s home base, and the map starts and ends your route there.</p>
+    ${lodgeDraft.map((x, k) => `<div class="lrowe" data-k="${k}"><span class="homeic big">${HOUSE}</span>
+      <div class="lfields"><input data-f="name" value="${esc(x.name || '')}" placeholder="Name, e.g. The Grove" maxlength="80" aria-label="Name"><input data-f="address" value="${esc(x.address || '')}" placeholder="Address" maxlength="200" aria-label="Address">
+      <div class="row"><label>Check in<select data-f="from">${dayOpts(x.from)}</select></label><label>Check out<select data-f="to">${dayOpts(x.to)}</select></label></div></div>
+      <button type="button" class="lx" data-rmlodge="${k}" aria-label="Remove this stay">×</button></div>`).join('')}
+    ${!lodgeDraft.length && lodgeSuggest.length ? `<div class="bkimport"><span>Found in your plans: ${lodgeSuggest.map(x => `<b>${esc(x.name)}</b> (${fmt(x.from, {month:'short', day:'numeric'})}–${fmt(x.to, {month:'short', day:'numeric'})})`).join(', ')}. Waypoint is already using these.</span><button type="button" class="ghost" id="lodgeImport">Copy them here to edit</button></div>` : ''}
+    <div class="acts" style="margin-top:4px"><button type="button" class="ghost" id="addLodge">+ Add a stay</button></div>`;
+  box.querySelectorAll('.lrowe').forEach(r => r.querySelectorAll('[data-f]').forEach(inp => inp.oninput = inp.onchange = () => { lodgeDraft[+r.dataset.k][inp.dataset.f] = inp.value; }));
+  box.querySelectorAll('[data-rmlodge]').forEach(b => b.onclick = () => { lodgeDraft.splice(+b.dataset.rmlodge, 1); renderLodgeEdit(); });
+  const im = $('#lodgeImport'); if (im) im.onclick = () => { lodgeDraft = lodgeSuggest.map(x => ({ id: crypto.randomUUID(), name: x.name, address: x.address, lat: x.lat, lng: x.lng, from: x.from, to: x.to })); renderLodgeEdit(); };
+  $('#addLodge').onclick = () => { const last = lodgeDraft[lodgeDraft.length - 1]; lodgeDraft.push({ id: crypto.randomUUID(), name: '', address: '', from: last?.to || t.start, to: t.end }); renderLodgeEdit(); box.querySelector('.lrowe:last-of-type [data-f=name]')?.focus(); };
+}
 function renderTypeEdit() {
   const box = $('#typeEdit');
   if (!tsDraft) { box.hidden = true; box.innerHTML = ''; return; }
@@ -1569,6 +1626,17 @@ $('#tripForm').onsubmit = async e => {
   e.preventDefault();
   const f = e.target; let s = f.start.value, en = f.end.value; if (en < s) [s, en] = [en, s];
   const row = { name:f.name.value.trim(), place:f.place.value.trim() || null, start_date:s, end_date:en, cur:f.cur.value.trim() };
+  if (editing && lodgeDraft) {
+    const out = [];
+    for (const x of lodgeDraft) {
+      if (!x.name?.trim() && !x.address?.trim()) continue;
+      if (!x.from || !x.to) { toast('Each stay needs a check-in and check-out day'); return; }
+      const was = (editing.lodging || []).find(o => o.id === x.id);
+      if (x.address && (x.lat == null || (was && was.address !== x.address))) { const g = await geocode(x.address); x.lat = g?.lat ?? null; x.lng = g?.lng ?? null; }
+      out.push({ id: x.id || crypto.randomUUID(), name: (x.name || x.address).trim().slice(0, 80), address: (x.address || '').trim(), lat: x.lat ?? null, lng: x.lng ?? null, from: x.from < x.to ? x.from : x.to, to: x.from < x.to ? x.to : x.from });
+    }
+    row.lodging = out.sort((a, b) => a.from.localeCompare(b.from));
+  }
   if (editing && tsDraft) { const out = {}; for (const [k, v] of Object.entries(tsDraft)) { if (!v.label?.trim()) continue; out[k] = { label: v.label.trim().slice(0, 30), color: okColor(v.color) || '#6b7280', icon: ICONS[v.icon] ? v.icon : 'pin' }; } row.type_styles = out; }
   const was = editing; closeSheets();
   if (was) {
