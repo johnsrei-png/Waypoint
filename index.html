@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#dc241f">
+<meta name="theme-color" content="#0019a8">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Waypoint">
 <title>Waypoint</title>
@@ -15,16 +15,14 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <div class="brand"><svg class="roundel" viewBox="0 0 26 26" aria-hidden="true"><path d="M13 1.5c-5 0-9 3.9-9 8.8 0 6.4 9 14.2 9 14.2s9-7.8 9-14.2c0-4.9-4-8.8-9-8.8z" fill="#dc241f"/><circle cx="13" cy="10.3" r="3.6" fill="#fff"/></svg>Waypoint</div>
-    <select class="trip" id="tripSel" aria-label="Choose trip" hidden></select>
-    <button class="ghost" id="newTrip" hidden aria-label="New trip">+ Trip</button>
-    <button class="acct" id="acct" hidden aria-label="Account"></button>
-  </header>
-  <main id="app"><p class="status">Loading…</p></main>
-  <p class="status" id="sync"></p>
-</div>
+<header class="top"><div class="in">
+  <div class="brand"><svg class="roundel" viewBox="0 0 26 26" aria-hidden="true"><path d="M13 1.5c-5 0-9 3.9-9 8.8 0 6.4 9 14.2 9 14.2s9-7.8 9-14.2c0-4.9-4-8.8-9-8.8z" fill="#dc241f"/><circle cx="13" cy="10.3" r="3.6" fill="#fff"/></svg><span>Waypoint</span></div>
+  <select class="trip" id="tripSel" aria-label="Choose trip" hidden></select>
+  <button class="ghost" id="newTrip" hidden aria-label="New trip">+<span class="lbl"> Trip</span></button>
+  <button class="acct" id="acct" hidden aria-label="Account"></button>
+</div></header>
+<main id="app"><p class="status">Loading…</p></main>
+<p class="status" id="sync"></p>
 <button class="fab" id="fab" aria-label="Add to itinerary" hidden><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button>
 
 <div class="scrim" id="itemScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="itemH">

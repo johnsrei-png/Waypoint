@@ -149,25 +149,42 @@ function render() {
   if (!view || (view !== 'all' && view !== 'ideas' && !days.includes(view))) view = days.includes(td) ? td : 'all';
   $('#fab').hidden = !w;
 
-  let count = '';
-  if (td < t.start) { const n = Math.round((parse(t.start) - parse(td)) / 864e5); count = `<span class="pill">${n} day${n == 1 ? '' : 's'} to go</span>`; }
-  else if (td <= t.end) count = `<span class="pill">Day ${days.indexOf(td)+1} of ${days.length}</span>`;
+  // ── Header stats ──
+  let count = { big:'', small:'' };
+  if (td < t.start) { const n = Math.round((parse(t.start) - parse(td)) / 864e5); count = { big:n, small:`day${n == 1 ? '' : 's'} to go` }; }
+  else if (td <= t.end) count = { big:`Day ${days.indexOf(td)+1}`, small:`of ${days.length}` };
+  else count = { big:'Done', small:'trip complete' };
   const cost = its.reduce((s, i) => s + (parseFloat(i.cost) || 0), 0);
   const sched = its.filter(i => i.day).length, ideas = its.filter(i => !i.day).length;
   const shared = members.filter(m => m.trip_id === t.id).length;
   const role = isOwner(t) ? (shared ? `<span class="badge">Shared with ${shared}</span>` : '') : `<span class="badge">${w ? 'Shared · can edit' : 'Shared · view only'}</span>`;
+  const stat = (big, small, cls='') => `<div class="stat${cls}"><b>${esc(big)}</b><span>${esc(small)}</span></div>`;
+  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + stat(sched, 'plans') + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
+  const nDay = d => its.filter(i => i.day === d).length;
 
+  // ── Day navigation: chips on phones, sidebar on wide screens ──
   const chip = (id, top, big, dot, cls='') => `<button class="chip${view === id ? ' on' : ''}${cls}" data-v="${esc(id)}"><small>${top}</small><strong>${big}</strong>${dot ? '<i></i>' : ''}</button>`;
-  const strip = chip('all','Whole','trip',0) + days.map(d => chip(d, fmt(d,{weekday:'short'}), fmt(d,{day:'numeric'}), its.some(i => i.day === d), d === td ? ' today' : '')).join('') + chip('ideas','Ideas',ideas,0);
+  const strip = chip('all','Whole','trip',0) + days.map(d => chip(d, fmt(d,{weekday:'short'}), fmt(d,{day:'numeric'}), nDay(d), d === td ? ' today' : '')).join('') + chip('ideas','Ideas',ideas,0);
+  const srow = (id, num, mon, name, sub, n, cls='') => `<button class="srow${view === id ? ' on' : ''}${cls}" data-v="${esc(id)}"><span class="snum"><b>${num}</b><small>${mon}</small></span><span class="sx"><strong>${name}</strong><em>${sub}</em></span><span class="cnt">${n || ''}</span></button>`;
+  const side = `<p class="sideh">Itinerary</p>` + srow('all', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>', '', 'Whole trip', `${days.length} days at a glance`, sched, ' all') +
+    days.map(d => srow(d, fmt(d,{day:'numeric'}), fmt(d,{month:'short'}), fmt(d,{weekday:'long'}) + (d === td ? ' · Today' : ''), esc(t.titles?.[d] || (nDay(d) ? '' : 'Free day')), nDay(d), d === td ? ' today' : '')).join('') +
+    srow('ideas', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>', '', 'Ideas', 'Not on a day yet', ideas, ' all');
 
   let body = '';
-  if (view === 'all') body = days.map(d => dayBlock(d, its.filter(i => i.day === d).sort(byPos), td, true, w)).join('');
-  else if (view === 'ideas') { const l = its.filter(i => !i.day).sort(byPos); body = `<h2>Ideas <span>Not on a day yet. Tap one to schedule it.</span></h2>` + (l.length ? `<ol class="tl">${l.map(card).join('')}</ol>` : emptyBox('No ideas saved', 'Park places you might visit here, then move them onto a day.', w ? '' : undefined)); }
+  if (view === 'all') body = days.map(d => `<section class="dsec">${dayBlock(d, its.filter(i => i.day === d).sort(byPos), td, true, w)}</section>`).join('');
+  else if (view === 'ideas') { const l = its.filter(i => !i.day).sort(byPos); body = `<div class="dhead"><div class="dbadge idea">${svg('note')}</div><div class="dh"><h2>Ideas</h2><p class="dtitle">Not on a day yet. Tap one to schedule it.</p></div></div>` + (l.length ? `<ol class="tl">${l.map(card).join('')}</ol>` : emptyBox('No ideas saved', 'Park places you might visit here, then move them onto a day.', w ? '' : undefined)); }
   else body = dayBlock(view, its.filter(i => i.day === view).sort(byPos), td, false, w);
 
-  app.innerHTML = `<section class="hero"><h1>${esc(t.name)}</h1><div class="meta">${t.place ? `<span><b>${esc(t.place)}</b></span>` : ''}<span>${fmt(t.start,{month:'short',day:'numeric'})} – ${fmt(t.end,{month:'short',day:'numeric',year:'numeric'})}</span><span>${sched} planned · ${ideas} ideas</span>${cost ? `<span>Est. <b>${esc(money(cost, t.cur))}</b></span>` : ''}${count}${role}${w ? '<button class="ghost" id="editTrip" style="min-height:32px;padding:0 10px">' + (isOwner(t) ? 'Edit & share' : 'Edit trip') + '</button>' : ''}</div></section><nav class="days" aria-label="Days">${strip}</nav>${body}`;
+  const route = `<svg class="route" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true"><path d="M10 140 C 180 10, 420 10, 590 120" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="2 10" stroke-linecap="round"/><circle cx="10" cy="140" r="6" fill="currentColor"/><circle cx="590" cy="120" r="9" fill="none" stroke="currentColor" stroke-width="3"/></svg>`;
+  app.innerHTML = `<section class="hero">${route}<div class="in hero-in">
+      <div class="htxt">${t.place ? `<p class="where"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/><circle cx="12" cy="9" r="2.6" fill="var(--hero)"/></svg>${esc(t.place)}</p>` : ''}<h1>${esc(t.name)}</h1>
+        <p class="when">${fmt(t.start,{weekday:'short',month:'long',day:'numeric'})} – ${fmt(t.end,{weekday:'short',month:'long',day:'numeric',year:'numeric'})}</p>
+        <div class="hacts">${w ? `<button class="hbtn" id="editTrip">${isOwner(t) ? 'Edit & share' : 'Edit trip'}</button>` : ''}${role}</div></div>
+      <div class="stats">${stats}</div></div></section>
+    <nav class="days" aria-label="Days"><div class="in days-in">${strip}</div></nav>
+    <div class="in layout"><aside class="side" aria-label="Days">${side}</aside><div class="mainc">${body}</div></div>`;
 
-  app.querySelectorAll('.chip').forEach(b => b.onclick = () => { view = b.dataset.v; render(); window.scrollTo({top:0}); });
+  app.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; render(); window.scrollTo({top: Math.min(window.scrollY, app.querySelector('.layout').offsetTop - 70)}); });
   app.querySelectorAll('.card').forEach(b => b.onclick = e => { if (e.target.closest('a')) return; openItem(items.find(i => i.id === b.dataset.id)); });
   app.querySelectorAll('[data-title]').forEach(b => b.onclick = () => openTitle(b.dataset.title));
   app.querySelectorAll('[data-add]').forEach(b => b.onclick = e => { e.preventDefault(); openItem(null, b.dataset.add); });
@@ -177,17 +194,19 @@ function render() {
 function emptyBox(h, p, d) { return `<div class="empty"><strong>${h}</strong>${p}${d !== undefined ? `<div style="margin-top:12px"><button class="ghost" data-add="${esc(d)}">+ Add something</button></div>` : ''}</div>`; }
 function dayBlock(d, l, td, compact, w) {
   const title = cur()?.titles?.[d] || '';
-  const head = `<h2>${fmt(d,{weekday:'long'})} <span>${fmt(d,{month:'long',day:'numeric'})}${d === td ? ' · Today' : ''}</span></h2>` + (title ? `<p class="dtitle">${esc(title)}${w ? ` <button class="link" data-title="${esc(d)}">Edit</button>` : ''}</p>` : (w && !compact ? `<p class="dtitle"><button class="link" data-title="${esc(d)}">+ Name this day</button></p>` : ''));
-  if (!l.length) return head + (compact ? `<p class="tag" style="margin:4px 0 0">Nothing planned${w ? ` · <a href="#" data-add="${esc(d)}" style="color:var(--blue)">add</a>` : ''}</p>` : emptyBox('A free day', 'Nothing planned yet.', w ? d : undefined));
+  const sub = title ? `<p class="dtitle">${esc(title)}${w ? ` <button class="link" data-title="${esc(d)}">Edit</button>` : ''}</p>` : (w ? `<p class="dtitle"><button class="link" data-title="${esc(d)}">+ Name this day</button></p>` : '');
+  const head = `<div class="dhead${d === td ? ' istoday' : ''}"><div class="dbadge"><small>${fmt(d,{month:'short'})}</small><b>${fmt(d,{day:'numeric'})}</b></div><div class="dh"><h2>${fmt(d,{weekday:'long'})}${d === td ? ' <span class="pill">Today</span>' : ''}</h2>${sub}</div>${l.length ? `<span class="dcount">${l.length} plan${l.length == 1 ? '' : 's'}</span>` : ''}</div>`;
+  if (!l.length) return head + (compact ? `<p class="free">Nothing planned${w ? ` · <a href="#" data-add="${esc(d)}">add something</a>` : ''}</p>` : emptyBox('A free day', 'Nothing planned yet.', w ? d : undefined));
   let html = '', nowDone = d !== td; const n = new Date(), nowT = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
   for (const i of l) { if (!nowDone && i.start && i.start > nowT) { html += `<li class="now" aria-label="Now"><b>Now</b><i></i></li>`; nowDone = true; } html += card(i); }
   return head + `<ol class="tl">${html}</ol>`;
 }
 function card(i) {
   const tp = ICON[i.type] ? i.type : 'note', t = cur();
-  const map = i.place ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.place)}" target="_blank" rel="noopener">${esc(i.place)}</a>` : '';
-  const link = /^https:\/\//.test(i.link || '') ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Open link</a>` : '';
-  return `<li class="it ${tp}${i.done ? ' done' : ''}"><div class="time">${i.start ? esc(t12(i.start)) : '<small>Any<br>time</small>'}${i.end ? `<small>to ${esc(t12(i.end))}</small>` : ''}</div><div class="dot">${svg(tp)}</div><button class="card" data-id="${esc(i.id)}"><h3>${esc(i.title)}</h3>${i.notes ? `<p>${esc(i.notes)}</p>` : ''}<div class="tags">${map}${i.conf ? `<span class="tag">Conf. ${esc(i.conf)}</span>` : ''}${parseFloat(i.cost) ? `<span class="tag">${esc(money(parseFloat(i.cost), t?.cur))}</span>` : ''}${link}</div></button></li>`;
+  const map = i.place ? `<a class="maplink" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.place)}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/></svg>${esc(i.place)}</a>` : '';
+  const link = /^https?:\/\//.test(i.link || '') ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Website</a>` : '';
+  const meta = [i.conf ? `<span class="tag">Conf. <b>${esc(i.conf)}</b></span>` : '', parseFloat(i.cost) ? `<span class="tag">${esc(money(parseFloat(i.cost), t?.cur))}</span>` : '', link].filter(Boolean).join('');
+  return `<li class="it ${tp}${i.done ? ' done' : ''}"><div class="time">${i.start ? esc(t12(i.start)) : ''}${i.end ? `<small>to ${esc(t12(i.end))}</small>` : ''}</div><div class="dot">${svg(tp)}</div><button class="card" data-id="${esc(i.id)}"><span class="tlabel">${ICON[tp][0]}</span><h3>${esc(i.title)}</h3>${map}${i.notes ? `<p>${esc(i.notes)}</p>` : ''}${meta ? `<div class="tags">${meta}</div>` : ''}</button></li>`;
 }
 
 // ── Sheets ─────────────────────────────────────────────────────────
