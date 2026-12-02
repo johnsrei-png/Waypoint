@@ -32,6 +32,7 @@
 
 <div class="ovl" id="plansOv" hidden role="dialog" aria-modal="true" aria-labelledby="plansH"><div class="ovin">
   <div class="ovhead"><div><h2 id="plansH">All plans</h2><p id="plansSub" class="dtitle"></p></div><button class="ghost" type="button" data-closeov>Close</button></div>
+  <div class="pbar"><i id="plansBar"></i></div>
   <div class="plist2" id="plansList"></div>
 </div></div>
 
@@ -46,6 +47,9 @@
     <div class="row"><label>Confirmation #<input name="conf" maxlength="60"></label><label>Cost<input name="cost" inputmode="decimal" placeholder="0"></label></div>
     <label>Link<input name="link" type="url" placeholder="https://…"></label>
     <label>Notes<textarea name="notes" maxlength="2000"></textarea></label>
+    <div class="photo"><div class="ph-prev empty" id="phPrev">No photo yet</div>
+      <div class="ph-btns"><label class="ghost btnlink" id="phPick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/></svg><span id="phPickTxt">Add a photo</span><input type="file" accept="image/*" id="phInput" hidden></label>
+      <button type="button" class="ghost" id="phRemove" hidden>Remove photo</button></div></div>
     <label class="chk"><input type="checkbox" name="done"> Done</label>
     <div class="acts" id="moveBox" hidden><button class="ghost" type="button" id="moveUp" data-close-skip>↑ Move earlier</button><button class="ghost" type="button" id="moveDown" data-close-skip>↓ Move later</button></div>
     <div class="acts"><button class="primary" type="submit">Save</button><button class="ghost" type="button" data-close>Cancel</button><button class="danger" type="button" id="delItem" hidden>Delete</button></div>
@@ -89,6 +93,7 @@
   <div class="acts" style="margin-top:18px;border-top:1px solid var(--line);padding-top:16px"><button class="danger" type="button" id="signOut">Sign out</button></div>
 </div></div>
 
+<input type="file" accept="image/*" id="quickPhoto" hidden>
 <div class="toast" id="toast"><span id="toastT"></span><button id="toastU" hidden>Undo</button></div>
 
 <script src="config.js"></script>

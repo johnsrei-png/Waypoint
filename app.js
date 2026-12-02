@@ -82,8 +82,8 @@ let curId = null, view = null, editing = null, undoFn = null, channel = null;
 try { curId = localStorage.getItem('wp.trip'); } catch (e) {}
 
 const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{}, styles:r.type_styles||{} });
-const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at, pos:r.pos, lat:r.lat ?? null, lng:r.lng ?? null });
-const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done, pos:i.pos ?? null, lat:i.lat ?? null, lng:i.lng ?? null });
+const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at, pos:r.pos, lat:r.lat ?? null, lng:r.lng ?? null, photo:r.photo_path || '' });
+const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done, pos:i.pos ?? null, lat:i.lat ?? null, lng:i.lng ?? null, photo_path:i.photo || null });
 
 const cur = () => trips.find(t => t.id === curId) || null;
 const isOwner = t => !!t && t.owner === me?.id;
@@ -627,7 +627,8 @@ function card(i) {
   const map = i.place ? `<a class="maplink" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.place)}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/></svg>${esc(i.place)}</a>` : '';
   const link = /^https?:\/\//.test(i.link || '') ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Website</a>` : '';
   const meta = [i.conf ? `<span class="tag">Conf. <b>${esc(i.conf)}</b></span>` : '', parseFloat(i.cost) ? `<span class="tag">${esc(money(parseFloat(i.cost), t?.cur))}</span>` : '', link].filter(Boolean).join('');
-  return `<li class="it ${tp}${i.done ? ' done' : ''}" style="${tcol(tp)}"><div class="time">${i.start ? esc(t12(i.start)) : ''}${i.end ? `<small>to ${esc(t12(i.end))}</small>` : ''}</div><div class="dot">${svg(tp)}</div><button class="card" data-id="${esc(i.id)}"><span class="tlabel">${esc(ty(tp).label)}</span><h3>${esc(i.title)}</h3>${map}${i.notes ? `<p>${esc(i.notes)}</p>` : ''}${meta ? `<div class="tags">${meta}</div>` : ''}</button></li>`;
+  const pu = photoUrl(i.photo);
+  return `<li class="it ${tp}${i.done ? ' done' : ''}" style="${tcol(tp)}"><div class="time">${i.start ? esc(t12(i.start)) : ''}${i.end ? `<small>to ${esc(t12(i.end))}</small>` : ''}</div><div class="dot">${svg(tp)}</div><button class="card${pu ? ' hasphoto' : ''}" data-id="${esc(i.id)}"${pu ? ` style="--img:url(&quot;${esc(pu)}&quot;)"` : ''}><span class="tlabel">${esc(ty(tp).label)}${i.done ? ' · Done' : ''}</span><h3>${esc(i.title)}</h3>${map}${i.notes ? `<p>${esc(i.notes)}</p>` : ''}${meta ? `<div class="tags">${meta}</div>` : ''}</button></li>`;
 }
 
 let lastListView = null;
@@ -647,6 +648,60 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = closeSheets);
 document.querySelectorAll('.scrim').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
 document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#plansOv').hidden) closePlans(); });
 
+// ── Photos (Supabase Storage bucket "photos": <trip id>/<plan id>-<random>.jpg) ──
+const photoUrl = p => p && /^[0-9a-f-]{36}\/[\w.-]+$/i.test(p) ? sb.storage.from('photos').getPublicUrl(p).data.publicUrl : '';
+let editPhoto = { file: null, remove: false, url: '' };
+function shrinkImage(file, max = 1600) {                    // resize on the device before upload
+  return new Promise((ok, no) => {
+    const img = new Image(), u = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+      c.toBlob(b => b ? ok(b) : no(new Error('Could not read that image')), 'image/jpeg', .82);
+    };
+    img.onerror = () => { URL.revokeObjectURL(u); no(new Error('That file isn’t an image this browser can read')); };
+    img.src = u;
+  });
+}
+async function savePhoto(itemId, file, oldPath) {
+  try {
+    const blob = await shrinkImage(file), path = `${curId}/${itemId}-${Date.now().toString(36)}.jpg`;
+    const up = await sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' });
+    if (up.error) throw up.error;
+    const { error } = await sb.from('items').update({ photo_path: path }).eq('id', itemId);
+    if (error) throw error;
+    if (oldPath) sb.storage.from('photos').remove([oldPath]);
+    const it = items.find(x => x.id === itemId); if (it) it.photo = path;
+    toast('Photo added'); reload(); return true;
+  } catch (e) { fail(e); return false; }
+}
+function showPhoto(w) {
+  const prev = $('#phPrev'), has = !!editPhoto.url && !editPhoto.remove;
+  prev.style.backgroundImage = has ? `url("${editPhoto.url}")` : '';
+  prev.classList.toggle('empty', !has);
+  prev.textContent = has ? '' : 'No photo yet';
+  $('#phPick').hidden = !w; $('#phPickTxt').textContent = has ? 'Change photo' : 'Add a photo';
+  $('#phRemove').hidden = !w || !has;
+}
+$('#phInput').onchange = e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  if (!/^image\//.test(f.type)) return toast('Choose an image file');
+  editPhoto.file = f; editPhoto.remove = false; editPhoto.url = URL.createObjectURL(f); showPhoto(true);
+};
+$('#phRemove').onclick = () => { editPhoto.file = null; editPhoto.remove = true; showPhoto(true); };
+let quickPhotoFor = null;
+$('#quickPhoto').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; const it = items.find(x => x.id === quickPhotoFor);
+  if (!f || !it) return;
+  toast('Uploading photo…'); await savePhoto(it.id, f, it.photo);
+};
+async function toggleDone(it) {
+  const was = it.done; it.done = !was; render(); if (!$('#plansOv').hidden) renderPlans();
+  const { error } = await sb.from('items').update({ done: it.done }).eq('id', it.id);
+  if (error) { it.done = was; render(); return fail(error); }
+}
+
 // ── All plans: one compact, clickable list that fits the screen ────
 function openPlans() { $('#plansOv').hidden = false; document.body.classList.add('ovopen'); renderPlans(); $('#plansOv').querySelector('[data-closeov]').focus(); }
 function closePlans() { $('#plansOv').hidden = true; document.body.classList.remove('ovopen'); }
@@ -655,7 +710,11 @@ window.addEventListener('resize', () => { if (!$('#plansOv').hidden) fitPlans();
 function renderPlans() {
   const t = cur(); if (!t) return closePlans();
   const its = items.filter(i => i.trip === t.id), days = daysOf(t), td = today();
-  const row = i => `<button class="prow${i.done ? ' done' : ''}" data-id="${esc(i.id)}" style="${tcol(i.type)}"><span class="pt">${i.start ? esc(t12(i.start)) : ''}</span><span class="pi">${svg(i.type)}</span><span class="pn">${esc(i.title)}</span></button>`;
+  const w = canEdit(t);
+  const row = i => { const pu = photoUrl(i.photo); return `<div class="prow${i.done ? ' done' : ''}" style="${tcol(i.type)}">
+    <button class="pchk" data-chk="${esc(i.id)}" role="checkbox" aria-checked="${!!i.done}" aria-label="${i.done ? 'Mark not done' : 'Mark done'}: ${esc(i.title)}"${w ? '' : ' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button class="pmain" data-id="${esc(i.id)}"><span class="pt">${i.start ? esc(t12(i.start)) : ''}</span><span class="pi">${svg(i.type)}</span><span class="pn">${esc(i.title)}</span></button>
+    ${w ? `<button class="pcam${pu ? ' has' : ''}" data-cam="${esc(i.id)}" aria-label="${pu ? 'Change' : 'Add'} photo for ${esc(i.title)}"${pu ? ` style="background-image:url(&quot;${esc(pu)}&quot;)"` : ''}>${pu ? '' : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/></svg>'}</button>` : '<span></span>'}</div>`; };
   let html = '';
   for (const d of days) {
     const l = its.filter(i => i.day === d).sort(byPos); if (!l.length) continue;
@@ -663,11 +722,14 @@ function renderPlans() {
   }
   const ideas = its.filter(i => !i.day).sort(byPos);
   if (ideas.length) html += `<section class="pday"><h3><b>Ideas</b><span>no day yet</span></h3>${ideas.map(row).join('')}</section>`;
-  const n = its.filter(i => i.day).length;
-  $('#plansSub').textContent = `${t.name} · ${n} plan${n == 1 ? '' : 's'}${ideas.length ? ` + ${ideas.length} idea${ideas.length == 1 ? '' : 's'}` : ''} · tap one to edit`;
+  const n = its.filter(i => i.day).length, done = its.filter(i => i.day && i.done).length;
+  $('#plansSub').innerHTML = `${esc(t.name)} · <b>${done} of ${n} done</b>${ideas.length ? ` · ${ideas.length} idea${ideas.length == 1 ? '' : 's'}` : ''} · tick the circle when you’ve done it, tap a name to edit`;
+  $('#plansBar').style.width = n ? (done / n * 100) + '%' : '0';
   const box = $('#plansList');
   box.innerHTML = html || '<p class="status">No plans yet.</p>';
-  box.querySelectorAll('.prow').forEach(b => b.onclick = () => openItem(items.find(i => i.id === b.dataset.id)));
+  box.querySelectorAll('.pmain').forEach(b => b.onclick = () => openItem(items.find(i => i.id === b.dataset.id)));
+  box.querySelectorAll('.pchk').forEach(b => b.onclick = () => { const it = items.find(i => i.id === b.dataset.chk); if (it) toggleDone(it); });
+  box.querySelectorAll('.pcam').forEach(b => b.onclick = () => { quickPhotoFor = b.dataset.cam; $('#quickPhoto').click(); });
   fitPlans();
 }
 function fitPlans() {
@@ -697,6 +759,7 @@ function openItem(i, day) {
   f.querySelector(`input[name=type][value="${tkey(v.type)}"]`).checked = true;
   $('#delItem').hidden = !i || !w;
   $('#moveBox').hidden = !i || !w;
+  editPhoto = { file: null, remove: false, url: photoUrl(v.photo) }; showPhoto(w);
   f.querySelector('[type=submit]').hidden = !w;
   [...f.elements].forEach(el => { if (!el.hasAttribute('data-close')) el.disabled = !w; });
   openSheet('#itemScrim');
@@ -713,9 +776,14 @@ $('#itemForm').onsubmit = async e => {
   if (was && was.place === i.place) { i.lat = was.lat; i.lng = was.lng; }
   else if (i.place) { const g = await geocode(i.place); i.lat = g?.lat ?? null; i.lng = g?.lng ?? null; }
   else { i.lat = null; i.lng = null; }
-  const q = was ? sb.from('items').update(itemToRow(i)).eq('id', was.id) : sb.from('items').insert(itemToRow(i));
-  const { error } = await q;
+  const ph = editPhoto; i.photo = was?.photo || '';
+  if (ph.remove) i.photo = '';
+  const q = was ? sb.from('items').update(itemToRow(i)).eq('id', was.id) : sb.from('items').insert(itemToRow(i)).select('id').single();
+  const { data: ins, error } = await q;
   if (error) return fail(error);
+  const id = was ? was.id : ins.id;
+  if (ph.remove && was?.photo) sb.storage.from('photos').remove([was.photo]);
+  if (ph.file) { toast('Uploading photo…'); const ok = await savePhoto(id, ph.file, was?.photo); if (!ok) return; }
   toast(was ? 'Saved' : 'Added to ' + (i.day ? fmt(i.day,{weekday:'short',month:'short',day:'numeric'}) : 'Ideas'));
   reload();
 };

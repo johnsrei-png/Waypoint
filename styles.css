@@ -424,3 +424,43 @@ body.ovopen{overflow:hidden}
 @media(max-width:700px){.ovl{padding:0}.ovin{border-radius:0}.plist2{columns:auto 2;column-gap:10px;overflow-y:auto;column-fill:balance}.prow{grid-template-columns:3.6em 1.2em minmax(0,1fr)}}
 .pday h3 b{flex:none}
 @media(max-width:700px){.ovin{overflow-y:auto}.plist2{flex:none;overflow:visible;column-fill:balance}}
+
+/* photo cards */
+.card.hasphoto{min-height:190px;display:flex;flex-direction:column;justify-content:flex-end;color:#fff;border:0;
+  background:linear-gradient(180deg,rgb(0 0 0/.05) 0%,rgb(0 0 0/.35) 45%,rgb(0 0 0/.78) 100%),var(--img) center/cover no-repeat,#222}
+.card.hasphoto .tlabel{align-self:flex-start;background:var(--tc);color:#fff;border-radius:999px;padding:2px 10px;margin-bottom:6px}
+.card.hasphoto h3{font-size:21px;text-shadow:0 1px 3px rgb(0 0 0/.4)}
+.card.hasphoto .maplink,.card.hasphoto .maplink svg{color:rgb(255 255 255/.9)}
+.card.hasphoto p{color:rgb(255 255 255/.88);border-top-color:rgb(255 255 255/.3)}
+.card.hasphoto .tag,.card.hasphoto .tag b{color:#fff}
+.card.hasphoto .tags a{color:#fff}
+.it.done .card.hasphoto h3{text-decoration:none;opacity:1}
+.it.done .card .tlabel::after{content:""}
+
+/* photo in editor */
+.photo{display:grid;grid-template-columns:120px minmax(0,1fr);gap:12px;align-items:center}
+.ph-prev{width:120px;height:84px;border-radius:12px;background:var(--bg) center/cover no-repeat;border:1px solid var(--line);display:grid;place-items:center;font-size:12px;color:var(--mute)}
+.ph-prev.empty{border-style:dashed}
+.ph-btns{display:flex;flex-wrap:wrap;gap:8px}
+.ph-btns .btnlink{gap:6px;cursor:pointer}.ph-btns svg{width:18px;height:18px}
+
+/* all plans: check off + quick photo */
+.prow{display:grid;grid-template-columns:1.5em minmax(0,1fr) 1.6em;gap:.3em;align-items:center;padding:.1em .2em}
+.pmain{display:grid;grid-template-columns:4.2em 1.3em minmax(0,1fr);gap:.35em;align-items:center;background:none;border:0;text-align:left;font:inherit;color:inherit;padding:.12em .2em;border-radius:.4em;min-height:1.7em;cursor:pointer}
+.pmain:hover,.pmain:focus-visible{background:color-mix(in srgb,var(--tc) 12%,transparent)}
+.prow:hover{background:none}
+.pchk{width:1.35em;height:1.35em;border-radius:50%;border:2px solid color-mix(in srgb,var(--mute) 70%,transparent);background:transparent;padding:0;display:grid;place-items:center;color:transparent;cursor:pointer;transition:background .15s,border-color .15s}
+.pchk svg{width:.85em;height:.85em}
+.pchk:hover{border-color:#16a34a;color:#16a34a80}
+.prow.done .pchk{background:#16a34a;border-color:#16a34a;color:#fff}
+.prow.done .pn{text-decoration:line-through;opacity:.5}
+.prow.done .pt,.prow.done .pi{opacity:.5}
+.pcam{width:1.5em;height:1.5em;border-radius:.4em;border:1px solid transparent;background:transparent center/cover no-repeat;color:var(--mute);padding:0;display:grid;place-items:center;cursor:pointer;opacity:.55}
+.pcam svg{width:1em;height:1em}
+.prow:hover .pcam,.pcam.has,.pcam:focus-visible{opacity:1}
+.pcam:hover{border-color:var(--line)}
+.pcam.has{border-radius:50%;box-shadow:0 0 0 1.5px var(--panel),0 0 0 2.5px var(--tc)}
+.pbar{height:4px;background:var(--line)}
+.pbar i{display:block;height:100%;width:0;background:#16a34a;transition:width .3s}
+#plansSub b{color:#16a34a}
+@media(max-width:700px){.pmain{grid-template-columns:3.6em 1.2em minmax(0,1fr)}.pcam{opacity:.8}}
