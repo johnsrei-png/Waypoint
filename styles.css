@@ -396,3 +396,4 @@ body.dragging .cev{pointer-events:none}
 .layout.wide{padding-bottom:16px}
 body.calmode #sync{display:none}
 body.calmode .fab{bottom:16px}
+.cal.fit .cev.short .ct{display:none}
