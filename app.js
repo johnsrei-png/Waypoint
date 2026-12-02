@@ -263,7 +263,7 @@ function render() {
   const shared = members.filter(m => m.trip_id === t.id).length;
   const role = isOwner(t) ? '' : `<span class="badge">${w ? 'Passenger · can edit' : 'Passenger · view only'}</span>`;
   const stat = (big, small, cls='') => `<div class="stat${cls}"><b>${esc(big)}</b><span>${esc(small)}</span></div>`;
-  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + stat(sched, 'plans') + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
+  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
   const nDay = d => its.filter(i => i.day === d).length;
 
   // ── Day navigation: chips on phones, sidebar on wide screens ──
@@ -307,6 +307,8 @@ function render() {
   if (ca) ca.onclick = () => { saveOpen(t.id, new Set()); render(); };
   app.querySelectorAll('[data-add]').forEach(b => b.onclick = e => { e.preventDefault(); openItem(null, b.dataset.add); });
   const et = $('#editTrip'); if (et) et.onclick = () => openTrip(t);
+  const sp = $('#statPlans'); if (sp) sp.onclick = openPlans;
+  if (!$('#plansOv').hidden) renderPlans();
   const pb = $('#paxBtn'); if (pb) pb.onclick = () => openPax(t);
   app.querySelectorAll('.paxp').forEach(x => x.onclick = () => openPax(t));
   const on = app.querySelector('.chip.on'); if (on) on.scrollIntoView({ inline:'center', block:'nearest' });
@@ -643,7 +645,43 @@ function openSheet(id) { $(id).classList.add('open'); setTimeout(() => $(id).que
 function closeSheets() { document.querySelectorAll('.scrim').forEach(s => s.classList.remove('open')); }
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = closeSheets);
 document.querySelectorAll('.scrim').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); });
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#plansOv').hidden) closePlans(); });
+
+// ── All plans: one compact, clickable list that fits the screen ────
+function openPlans() { $('#plansOv').hidden = false; document.body.classList.add('ovopen'); renderPlans(); $('#plansOv').querySelector('[data-closeov]').focus(); }
+function closePlans() { $('#plansOv').hidden = true; document.body.classList.remove('ovopen'); }
+$('#plansOv').addEventListener('click', e => { if (e.target.id === 'plansOv' || e.target.closest('[data-closeov]')) closePlans(); });
+window.addEventListener('resize', () => { if (!$('#plansOv').hidden) fitPlans(); });
+function renderPlans() {
+  const t = cur(); if (!t) return closePlans();
+  const its = items.filter(i => i.trip === t.id), days = daysOf(t), td = today();
+  const row = i => `<button class="prow${i.done ? ' done' : ''}" data-id="${esc(i.id)}" style="${tcol(i.type)}"><span class="pt">${i.start ? esc(t12(i.start)) : ''}</span><span class="pi">${svg(i.type)}</span><span class="pn">${esc(i.title)}</span></button>`;
+  let html = '';
+  for (const d of days) {
+    const l = its.filter(i => i.day === d).sort(byPos); if (!l.length) continue;
+    html += `<section class="pday${d === td ? ' today' : ''}"><h3><b>${fmt(d, {weekday:'short', month:'short', day:'numeric'})}</b>${t.titles?.[d] ? `<span>${esc(t.titles[d])}</span>` : ''}</h3>${l.map(row).join('')}</section>`;
+  }
+  const ideas = its.filter(i => !i.day).sort(byPos);
+  if (ideas.length) html += `<section class="pday"><h3><b>Ideas</b><span>no day yet</span></h3>${ideas.map(row).join('')}</section>`;
+  const n = its.filter(i => i.day).length;
+  $('#plansSub').textContent = `${t.name} · ${n} plan${n == 1 ? '' : 's'}${ideas.length ? ` + ${ideas.length} idea${ideas.length == 1 ? '' : 's'}` : ''} · tap one to edit`;
+  const box = $('#plansList');
+  box.innerHTML = html || '<p class="status">No plans yet.</p>';
+  box.querySelectorAll('.prow').forEach(b => b.onclick = () => openItem(items.find(i => i.id === b.dataset.id)));
+  fitPlans();
+}
+function fitPlans() {
+  const box = $('#plansList');
+  if (window.innerWidth <= 700) { box.style.fontSize = '13px'; box.style.columnWidth = ''; return; }   // phones: two columns, scroll
+  const fits = () => box.scrollWidth <= box.clientWidth + 1;
+  // widest columns that still fit, so names aren't cut short; shrink the text only if needed
+  for (const [minCw, minFs] of [[17, 12.5], [12, 10.5]]) {         // first try: readable widths with slightly smaller text
+    for (let fs = 15; fs >= minFs; fs -= .5) {
+      box.style.fontSize = fs + 'px';
+      for (let cw = 30; cw >= minCw; cw -= 1) { box.style.columnWidth = cw + 'em'; if (fits()) return; }
+    }
+  }
+}
 function renderTypePick() { $('#typePick').innerHTML = Object.entries(typesOf(cur())).map(([k, v]) => `<label style="--tc:${v.color}"><input type="radio" name="type" value="${esc(k)}">${iconSvg(v.icon)}${esc(v.label)}</label>`).join(''); }
 
 function openItem(i, day) {

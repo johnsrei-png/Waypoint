@@ -30,6 +30,11 @@
 <p class="status" id="sync"></p>
 <button class="fab" id="fab" aria-label="Add to itinerary" hidden><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button>
 
+<div class="ovl" id="plansOv" hidden role="dialog" aria-modal="true" aria-labelledby="plansH"><div class="ovin">
+  <div class="ovhead"><div><h2 id="plansH">All plans</h2><p id="plansSub" class="dtitle"></p></div><button class="ghost" type="button" data-closeov>Close</button></div>
+  <div class="plist2" id="plansList"></div>
+</div></div>
+
 <div class="scrim" id="itemScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="itemH">
   <h2 id="itemH">Add to itinerary</h2>
   <form class="f" id="itemForm">
