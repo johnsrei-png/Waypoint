@@ -57,3 +57,6 @@ Open a trip you own, tap **Edit & share**, enter someone's email and choose **Ca
 python3 -m http.server 8000
 # open http://localhost:8000
 ```
+
+## Offline
+`sw.js` keeps the app itself on each device. The app saves a copy of your trips after every sync and shows it when there's no connection (a dark bar says so). Changes made offline (checking off, edits, calendar moves, day titles) queue up and sync automatically when you're back online. Every booking's ticket files are downloaded to the device in the background, so QR codes and PDFs open with no signal. New photo uploads and album photos you haven't opened need a connection.

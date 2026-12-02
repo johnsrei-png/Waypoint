@@ -76,6 +76,107 @@ if (!window.supabase) {
 }
 const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
+// ── Offline: saved copy of the trip, an outbox for changes, downloaded tickets ──
+const CACHE_KEY = 'wp.cache.v1', OUT_KEY = 'wp.outbox.v1', TICKET_CACHE = 'wp-tickets-v1';
+let raw = null, outbox = [], offline = false, savedAt = 0, flushing = false;
+try { outbox = JSON.parse(localStorage.getItem(OUT_KEY) || '[]'); } catch (e) {}
+const isNetErr = e => !!e && !e.code && /fetch|network|load failed|timed? ?out|offline/i.test(String(e.message || e));
+const realFrom = sb.from.bind(sb);
+const WRITE = ['insert', 'update', 'upsert', 'delete'];
+const runSteps = (table, steps) => steps.reduce((q, [m, a]) => q[m](...a), realFrom(table));
+// every sb.from(...) goes through here: reads pass straight through; writes queue if there's no connection
+sb.from = table => {
+  const steps = [];
+  const b = new Proxy({}, { get(_, m) {
+    if (m === 'then') return (res, rej) => sendSteps(table, steps).then(res, rej);
+    return (...a) => { steps.push([m, a]); return b; };
+  } });
+  return b;
+};
+async function sendSteps(table, steps) {
+  if (!steps.some(([m]) => WRITE.includes(m))) return runSteps(table, steps);
+  if (outbox.length || offline || !navigator.onLine) return queueWrite(table, steps);
+  const r = await runSteps(table, steps);
+  if (r.error && isNetErr(r.error)) return queueWrite(table, steps);
+  return r;
+}
+function queueWrite(table, steps) {
+  const ins = steps.find(([m]) => m === 'insert');
+  if (ins && ['items', 'trips', 'bookings'].includes(table)) {       // give new rows their id now, so later edits can find them
+    const rows = Array.isArray(ins[1][0]) ? ins[1][0] : [ins[1][0]];
+    for (const r of rows) if (!r.id) r.id = crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const v = Math.random() * 16 | 0; return (c === 'x' ? v : (v & 3 | 8)).toString(16); });
+  }
+  const op = JSON.parse(JSON.stringify({ table, steps }));
+  outbox.push(op); saveOutbox(); offline = true;
+  applyLocal(op.table, op.steps); if (raw) { writeCache(); applyRaw(false); }
+  const payload = ins ? ins[1][0] : (steps.find(([m]) => m === 'update' || m === 'upsert')?.[1][0] || null);
+  const single = steps.some(([m]) => m === 'single' || m === 'maybeSingle');
+  return Promise.resolve({ data: single ? (Array.isArray(payload) ? payload[0] : payload) : (payload ? [].concat(payload) : null), error: null, queued: true });
+}
+function saveOutbox() { try { localStorage.setItem(OUT_KEY, JSON.stringify(outbox)); } catch (e) {} netBar(); }
+const KEYS = { trip_members: ['trip_id', 'email'], album_seen: ['user_id', 'trip_id'] };
+function applyLocal(table, steps) {
+  if (!raw) return;
+  const rows = raw[table] = raw[table] || [];
+  const eqs = steps.filter(([m]) => m === 'eq').map(([, a]) => a);
+  const match = r => eqs.every(([c, v]) => r[c] === v);
+  for (const [m, a] of steps) {
+    const p = a[0];
+    if (m === 'insert') for (const x of [].concat(p)) rows.push({ created_at: new Date().toISOString(), ...x });
+    if (m === 'update') rows.filter(match).forEach(r => Object.assign(r, p));
+    if (m === 'delete') raw[table] = rows.filter(r => !match(r));
+    if (m === 'upsert') for (const x of [].concat(p)) { const k = KEYS[table] || ['id']; const hit = rows.find(r => k.every(c => r[c] === x[c])); hit ? Object.assign(hit, x) : rows.push(x); }
+  }
+}
+async function flush() {
+  if (flushing || !outbox.length) return;
+  flushing = true; netBar();
+  let sent = 0;
+  while (outbox.length) {
+    const o = outbox[0], r = await runSteps(o.table, o.steps);
+    if (r.error && isNetErr(r.error)) { offline = true; break; }
+    if (r.error) toast('One change couldn’t be saved: ' + r.error.message);
+    outbox.shift(); saveOutbox(); sent++;
+  }
+  flushing = false;
+  if (!outbox.length) { offline = false; if (sent) toast(`Back online · ${sent} change${sent == 1 ? '' : 's'} synced`); reload(); }
+  netBar();
+}
+window.addEventListener('online', () => { offline = false; netBar(); flush(); reload(); });
+window.addEventListener('offline', () => { offline = true; netBar(); });
+setInterval(() => { if (outbox.length && navigator.onLine) flush(); }, 20000);
+function writeCache() { try { localStorage.setItem(CACHE_KEY, JSON.stringify({ me, raw, savedAt })); } catch (e) {} }
+function readCache() { try { const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); return c && (!me || c.me?.id === me.id) ? c : null; } catch (e) { return null; } }
+function netBar() {
+  const bar = $('#netbar'); if (!bar) return;
+  const n = outbox.length, time = savedAt ? new Date(savedAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+  if (offline || !navigator.onLine) { bar.hidden = false; bar.className = 'netbar off'; bar.textContent = `Offline · showing your saved copy${time ? ' from ' + time : ''}${n ? ` · ${n} change${n == 1 ? '' : 's'} will sync when you’re back online` : ' · changes you make will sync later'}`; }
+  else if (n) { bar.hidden = false; bar.className = 'netbar sync'; bar.textContent = `Syncing ${n} change${n == 1 ? '' : 's'}…`; }
+  else bar.hidden = true;
+}
+// Tickets: download every booking's files to this device so they open with no signal
+const ticketKey = p => location.origin + '/__tickets/' + encodeURIComponent(p);
+async function cacheTickets() {
+  if (!('caches' in window) || !navigator.onLine) return;
+  try {
+    const c = await caches.open(TICKET_CACHE), want = bookings.flatMap(b => b.files.map(f => f.path));
+    const have = new Set((await c.keys()).map(r => r.url));
+    for (const r of await c.keys()) if (!want.some(p => ticketKey(p) === r.url)) c.delete(r);   // tidy deleted tickets
+    const missing = want.filter(p => !have.has(ticketKey(p)));
+    if (!missing.length) return;
+    const urls = await signUrls(missing);
+    for (const p of missing) { if (!urls[p]) continue; const res = await fetch(urls[p]); if (res.ok) await c.put(ticketKey(p), res); }
+  } catch (e) { console.warn('ticket download', e); }
+}
+async function ticketLocal(paths) {          // object URLs for downloaded tickets; falls back to signed links
+  const out = {};
+  if ('caches' in window) { const c = await caches.open(TICKET_CACHE); for (const p of paths) { const r = await c.match(ticketKey(p)); if (r) out[p] = URL.createObjectURL(await r.blob()); } }
+  const rest = paths.filter(p => !out[p]);
+  if (rest.length && navigator.onLine) Object.assign(out, await signUrls(rest));
+  return out;
+}
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+
 // ── State ──────────────────────────────────────────────────────────
 let me = null, trips = [], items = [], members = [], profiles = [], bookings = [], loaded = false;
 let curId = null, view = null, editing = null, undoFn = null, channel = null;
@@ -105,28 +206,44 @@ function toast(msg, undo, label = 'Undo', ms) {
   toast.t = setTimeout(() => $('#toast').classList.remove('on'), ms || (undo ? 6000 : 2600));
 }
 $('#toastU').onclick = () => { $('#toast').classList.remove('on'); if (undoFn) undoFn(); };
-const fail = err => { console.error(err); toast('Couldn’t save: ' + (err?.message || 'check your connection')); };
+const fail = err => { console.error(err); toast(isNetErr(err) || !navigator.onLine ? 'You’re offline. That needs a connection; try again when you’re back online.' : 'Couldn’t save: ' + (err?.message || 'check your connection')); };
 
 // ── Data ───────────────────────────────────────────────────────────
 async function load() {
-  const [t, i, m, p] = await Promise.all([
-    sb.from('trips').select('*'),
-    sb.from('items').select('*'),
-    sb.from('trip_members').select('*'),
-    sb.from('profiles').select('*')
-  ]);
-  const err = t.error || i.error || m.error || p.error;
-  if (err) { sync.textContent = 'Couldn’t load trips: ' + err.message; if (!loaded) { $('#fab').hidden = true; app.innerHTML = '<p class="status">Couldn’t load your trips. Pull to refresh or try again shortly.</p>'; } return; }
-  trips = t.data.map(tripRow); items = i.data.map(itemRow); members = m.data; profiles = p.data;
-  const bk = await sb.from('bookings').select('*');
-  bookings = bk.error ? [] : bk.data.map(bookRow); bookingsReady = !bk.error;
-  const al = await sb.from('trip_photos').select('*');
+  const T = ['trips', 'items', 'trip_members', 'profiles', 'bookings', 'trip_photos', 'album_seen'];
+  const rs = await Promise.all(T.map(t => sb.from(t).select('*')));
+  const err = rs.slice(0, 4).find(r => r.error)?.error;
+  if (err) {
+    if ((isNetErr(err) || !navigator.onLine) && useCache()) return;
+    sync.textContent = 'Couldn’t load trips: ' + err.message;
+    if (!loaded) { $('#fab').hidden = true; app.innerHTML = '<p class="status">Couldn’t load your trips. Pull to refresh or try again shortly.</p>'; }
+    return;
+  }
+  const fresh = {}; T.forEach((t, k) => { fresh[t] = rs[k].error ? null : rs[k].data; });
+  bookingsReady = !!fresh.bookings; albumReady = !!fresh.trip_photos; seenDb = !!fresh.album_seen;
+  for (const t of T) fresh[t] = fresh[t] || [];
+  raw = fresh;
+  for (const o of outbox) applyLocal(o.table, o.steps);          // keep changes that haven't synced yet
+  if (!outbox.length) offline = false;
+  savedAt = Date.now(); writeCache();
+  applyRaw(true);
+  if (outbox.length) flush();
+  cacheTickets();
+}
+function useCache() {
+  const c = readCache(); if (!c?.raw) return false;
+  raw = c.raw; savedAt = c.savedAt; offline = true;
+  bookingsReady = true; albumReady = true;
+  for (const o of outbox) applyLocal(o.table, o.steps);
+  applyRaw(false); return true;
+}
+function applyRaw(announce) {
   const before = new Set(album.map(p => p.id)), firstLoad = !albumLoaded;
-  album = al.error ? [] : al.data; albumReady = !al.error; albumLoaded = true;
-  const seenQ = await sb.from('album_seen').select('trip_id,seen_at');
-  if (!seenQ.error) { seenDb = true; for (const r of seenQ.data) albumSeen[r.trip_id] = r.seen_at; }
-  if (!firstLoad) announcePhotos(album.filter(p => !before.has(p.id) && p.user_id !== me.id));
-  loaded = true; render();
+  trips = raw.trips.map(tripRow); items = raw.items.map(itemRow); members = raw.trip_members; profiles = raw.profiles;
+  bookings = raw.bookings.map(bookRow); album = raw.trip_photos; albumLoaded = true;
+  for (const r of raw.album_seen) if (String(r.seen_at) > (albumSeen[r.trip_id] || '')) albumSeen[r.trip_id] = r.seen_at;
+  if (announce && !firstLoad) announcePhotos(album.filter(p => !before.has(p.id) && p.user_id !== me.id));
+  loaded = true; render(); netBar();
   if ($('#paxScrim').classList.contains('open') && editing?.id && !$('#shareBox').contains(document.activeElement) && !$('#inviteBox')) renderShare(trips.find(x => x.id === editing.id));
 }
 let reloadT; const reload = () => { clearTimeout(reloadT); reloadT = setTimeout(load, 250); };
@@ -206,6 +323,7 @@ function setAcct() {
 
 async function handleSession(session) {
   if (!session) {
+    if (!navigator.onLine) { const c = readCache(); if (c?.me) { me = c.me; setAcct(); useCache(); return; } }
     me = null; trips = []; items = []; members = []; profiles = []; loaded = false;
     if (channel) { sb.removeChannel(channel); channel = null; }
     showSignIn(); return;
@@ -213,7 +331,8 @@ async function handleSession(session) {
   if (me && me.id === session.user.id) return;
   me = { id: session.user.id, email: (session.user.email || '').toLowerCase(), name: '' };
   app.innerHTML = '<p class="status">Loading your trips…</p>';
-  const { data: prof } = await sb.from('profiles').select('*').eq('id', me.id).maybeSingle();
+  const { data: prof, error: pErr } = await sb.from('profiles').select('*').eq('id', me.id).maybeSingle();
+  if (pErr && isNetErr(pErr)) { const c = readCache(); me.name = c?.me?.name || me.email; me.avatar = c?.me?.avatar || ''; setAcct(); await load(); subscribe(); return; }
   me.avatar = prof?.avatar_path || '';
   if (!prof?.full_name) {
     const metaName = session.user.user_metadata?.full_name;
@@ -760,7 +879,8 @@ async function renderBookings() {
     const cp = $('#bkCopy'); if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(b.conf); toast('Copied ' + b.conf); } catch (e) { toast(b.conf); } };
     const pl = $('#bkPlan'); if (pl) pl.onclick = () => openItem(plan);
     const ed = $('#bkEdit'); if (ed) ed.onclick = () => openBookForm(b);
-    const urls = await signUrls(b.files.map(f => f.path));
+    const urls = await ticketLocal(b.files.map(f => f.path));
+    if (!navigator.onLine && b.files.some(f => !urls[f.path])) toast('Some ticket files weren’t downloaded before you went offline');
     box.querySelectorAll('[data-img]').forEach(img => { img.src = urls[img.dataset.img]; img.onclick = () => img.classList.toggle('zoom'); });
     box.querySelectorAll('[data-open]').forEach(a => a.href = urls[a.dataset.open]);
     return;
@@ -789,7 +909,7 @@ async function renderBookings() {
     toast(`Created ${rows.length} booking${rows.length == 1 ? '' : 's'}`); reload();
   };
   const ths = [...box.querySelectorAll('[data-th]')];
-  if (ths.length) { const urls = await signUrls(ths.map(x => x.dataset.th)); ths.forEach(x => x.style.backgroundImage = `url("${urls[x.dataset.th]}")`); }
+  if (ths.length) { const urls = await ticketLocal(ths.map(x => x.dataset.th)); ths.forEach(x => { if (urls[x.dataset.th]) x.style.backgroundImage = `url("${urls[x.dataset.th]}")`; }); }
 }
 $('#bookAdd').onclick = () => openBookForm(null);
 

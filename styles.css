@@ -545,3 +545,8 @@ body.ovopen{overflow:hidden}
 .av.xl{width:84px;height:84px;font-size:30px}
 .avedit{display:flex;align-items:center;gap:16px}
 .paxp .av.img{box-shadow:0 0 0 2px rgb(255 255 255/.85)}
+
+/* offline */
+.netbar{position:sticky;top:64px;z-index:14;padding:8px max(16px,4vw);font-size:14px;font-weight:500;text-align:center}
+.netbar.off{background:#1f2937;color:#fff}
+.netbar.sync{background:#fef3c7;color:#78350f}
