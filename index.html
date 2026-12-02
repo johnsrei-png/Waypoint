@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0019a8">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -115,6 +115,7 @@
     <label>Destination<input name="place" maxlength="100" placeholder="London, UK"></label>
     <div class="row"><label>First day<input type="date" name="start" required></label><label>Last day<input type="date" name="end" required></label></div>
     <div class="row"><label>Currency symbol<input name="cur" maxlength="4" placeholder="£"></label><label>Sightseeing pass<input name="pass" maxlength="40" placeholder="e.g. London Pass"></label></div>
+    <div class="coveredit" id="coverEdit" hidden><div class="cvprev" id="cvPrev"></div><div class="cvtxt"><b>Cover photo</b><span>Shown across the top of the trip.</span><div class="ph-btns"><label class="ghost btnlink" id="cvPick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/></svg><span id="cvPickTxt">Choose a photo</span><input type="file" accept="image/*" id="cvInput" hidden></label><button type="button" class="ghost" id="cvRemove" hidden>Remove</button></div></div></div>
     <div class="share" id="lodgeEdit" hidden></div>
     <div class="share" id="typeEdit" hidden></div>
     <div class="acts"><button class="primary" type="submit">Save</button><button class="ghost" type="button" data-close>Cancel</button><button class="ghost" type="button" id="arcTrip" hidden>Archive trip</button><button class="danger" type="button" id="delTrip" hidden>Delete trip</button></div>

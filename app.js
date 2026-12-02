@@ -59,6 +59,15 @@ const pad = n => String(n).padStart(2, '0');
 const iso = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 const parse = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
 const today = () => iso(new Date());
+// "16 days to go", "Day 4 of 13", "Trip complete"
+function countdown(t) {
+  const td = today(), n = daysOf(t).length; if (!n) return null;
+  const diff = Math.round((parse(t.start) - parse(td)) / 864e5);
+  if (diff > 1) return { text: `<b>${diff}</b> days to go` };
+  if (diff === 1) return { text: '<b>Tomorrow!</b>' };
+  if (td <= t.end) { const k = Math.round((parse(td) - parse(t.start)) / 864e5) + 1; return { text: `Day <b>${k}</b> of ${n}`, live: true }; }
+  return { text: 'Trip complete' };
+}
 const daysOf = t => { const out = []; if (!t?.start || !t?.end) return out; let d = parse(t.start); const e = parse(t.end); while (d <= e && out.length < 120) { out.push(iso(d)); d.setDate(d.getDate()+1); } return out; };
 const fmt = (s, o) => parse(s).toLocaleDateString(undefined, o);
 const t12 = s => { if (!s) return ''; const [h,m] = s.split(':').map(Number); return `${(h%12)||12}${m ? ':'+pad(m) : ''}${h<12?'am':'pm'}`; };
@@ -249,7 +258,7 @@ let me = null, trips = [], items = [], members = [], profiles = [], bookings = [
 let curId = null, view = null, editing = null, undoFn = null, channel = null;
 try { curId = localStorage.getItem('wp.trip'); } catch (e) {}
 
-const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{}, styles:r.type_styles||{}, lodging:Array.isArray(r.lodging) ? r.lodging : null, archived:r.archived_at || null, pass:r.pass_name || '' });
+const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{}, styles:r.type_styles||{}, lodging:Array.isArray(r.lodging) ? r.lodging : null, archived:r.archived_at || null, pass:r.pass_name || '', cover:r.cover_path || '' });
 // what still needs sorting at the door: pay there, show the sightseeing pass, or already paid
 // 'free' is already a page class (free days), so the chip uses its own name
 const payCls = k => k === 'free' ? 'nofee' : k;
@@ -482,7 +491,7 @@ function render() {
   const shared = members.filter(m => m.trip_id === t.id).length;
   const role = isOwner(t) ? '' : `<span class="badge">${w ? 'Passenger · can edit' : 'Passenger · view only'}</span>`;
   const stat = (big, small, cls='') => `<div class="stat${cls}"><b>${esc(big)}</b><span>${esc(small)}</span></div>`;
-  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat${unreadPhotos(t).length ? ' hasnew' : ''}" id="statAlbum" aria-label="Trip photo album${unreadPhotos(t).length ? ', ' + unreadPhotos(t).length + ' new' : ''}">${unreadPhotos(t).length ? `<i class="newbadge">${unreadPhotos(t).length} new</i>` : ''}<b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + (() => { const pk = lists.filter(x => x.trip_id === t.id && x.list === 'packing' && listFor(x, me.email)), dn = pk.filter(x => isTicked(x, me.email)).length; return `<button class="stat link-stat" id="statLists" aria-label="Packing and to-do lists"><b>${pk.length ? dn + '/' + pk.length : '0'}</b><span>packed <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>`; })() + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
+  const stats = stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat${unreadPhotos(t).length ? ' hasnew' : ''}" id="statAlbum" aria-label="Trip photo album${unreadPhotos(t).length ? ', ' + unreadPhotos(t).length + ' new' : ''}">${unreadPhotos(t).length ? `<i class="newbadge">${unreadPhotos(t).length} new</i>` : ''}<b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + (() => { const pk = lists.filter(x => x.trip_id === t.id && x.list === 'packing' && listFor(x, me.email)), dn = pk.filter(x => isTicked(x, me.email)).length; return `<button class="stat link-stat" id="statLists" aria-label="Packing and to-do lists"><b>${pk.length ? dn + '/' + pk.length : '0'}</b><span>packed <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>`; })() + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
   const nDay = d => its.filter(i => i.day === d).length;
 
   // ── Day navigation: chips on phones, sidebar on wide screens ──
@@ -508,8 +517,9 @@ function render() {
 
   const route = `<svg class="route" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true"><path d="M10 140 C 180 10, 420 10, 590 120" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="2 10" stroke-linecap="round"/><circle cx="10" cy="140" r="6" fill="currentColor"/><circle cx="590" cy="120" r="9" fill="none" stroke="currentColor" stroke-width="3"/></svg>`;
   const arcBar = t.archived ? `<div class="arcbar"><span>This trip is archived. It’s hidden from your trip menu but nothing’s been deleted.</span>${w ? '<button class="barbtn" id="unarc">Restore</button>' : ''}<button class="barbtn ghosty" id="arcGlobe">My travels</button></div>` : '';
-  app.innerHTML = arcBar + (focus ? '' : `<section class="hero">${route}<div class="in hero-in">
-      <div class="htxt">${t.place ? `<p class="where"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/><circle cx="12" cy="9" r="2.6" fill="var(--hero)"/></svg>${esc(t.place)}</p>` : ''}<h1>${esc(t.name)}</h1>
+  const cov = photoUrl(t.cover), cd = countdown(t);
+  app.innerHTML = arcBar + (focus ? '' : `<section class="hero${cov ? ' cover' : ''}"${cov ? ` style="--cover:url(&quot;${esc(cov)}&quot;)"` : ''}>${cov ? '' : route}<div class="in hero-in">
+      <div class="htxt">${cd ? `<p class="cdown${cd.live ? ' live' : ''}">${cd.text}</p>` : ''}${t.place ? `<p class="where"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/><circle cx="12" cy="9" r="2.6" fill="var(--hero)"/></svg>${esc(t.place)}</p>` : ''}<h1>${esc(t.name)}</h1>
         <p class="when">${fmt(t.start,{weekday:'short',month:'long',day:'numeric'})} – ${fmt(t.end,{weekday:'short',month:'long',day:'numeric',year:'numeric'})}</p>
         <div class="hacts">${w ? `<button class="hbtn" id="editTrip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Trip settings</button>` : ''}${role}</div>${paxStrip(t)}</div>
       <div class="stats">${stats}</div></div></section>`) + `
@@ -1902,6 +1912,7 @@ function openTrip(t) {
   lodgeDraft = t ? JSON.parse(JSON.stringify(Array.isArray(t.lodging) && t.lodging.length ? t.lodging : [])) : null; lodgeSuggest = t ? lodgingOf(t).filter(x => x.derived) : []; renderLodgeEdit();
   f.name.value = t?.name || ''; f.place.value = t?.place || ''; f.start.value = t?.start || ''; f.end.value = t?.end || ''; f.cur.value = t ? t.cur : '£'; f.pass.value = t?.pass || '';
   $('#delTrip').hidden = !t || !isOwner(t);
+  $('#coverEdit').hidden = !t || !canEdit(t); showCover(t);
   $('#arcTrip').hidden = !t || !canEdit(t); if (t) $('#arcTrip').textContent = t.archived ? 'Restore trip' : 'Archive trip';
   openSheet('#tripScrim');
 }
@@ -1953,6 +1964,28 @@ function renderTypeEdit() {
   $('#addType').onclick = () => { const k = 'c' + Date.now().toString(36); tsDraft[k] = { label: 'New type', color: '#0e7490', icon: 'pin' }; tsOpenIcon = k; renderTypeEdit(); const inp = box.querySelector(`[data-lbl="${k}"]`); if (inp) { inp.focus(); inp.select(); } };
 }
 
+// cover photo: uploaded straight away to the photos bucket at <trip id>/cover-<random>.jpg
+function showCover(t) {
+  const u = photoUrl(t?.cover);
+  $('#cvPrev').style.backgroundImage = u ? `url("${u}")` : ''; $('#cvPrev').classList.toggle('empty', !u);
+  $('#cvPickTxt').textContent = u ? 'Change photo' : 'Choose a photo'; $('#cvRemove').hidden = !u;
+}
+$('#cvInput').onchange = async e => {
+  const file = e.target.files[0], t = editing; e.target.value = ''; if (!file || !t) return;
+  toast('Uploading cover photo…');
+  try {
+    const blob = await shrinkImage(file, 2000), path = `${t.id}/cover-${Date.now().toString(36)}.jpg`;
+    const up = await sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' }); if (up.error) throw up.error;
+    const { error } = await sb.from('trips').update({ cover_path: path }).eq('id', t.id); if (error) throw error;
+    if (t.cover) sb.storage.from('photos').remove([t.cover]);
+    t.cover = path; showCover(t); toast('Cover photo set'); reload();
+  } catch (err) { fail(err); }
+};
+$('#cvRemove').onclick = async () => {
+  const t = editing; if (!t?.cover) return; const old = t.cover;
+  const { error } = await sb.from('trips').update({ cover_path: null }).eq('id', t.id); if (error) return fail(error);
+  sb.storage.from('photos').remove([old]); t.cover = ''; showCover(t); toast('Cover photo removed'); reload();
+};
 $('#tripForm').onsubmit = async e => {
   e.preventDefault();
   const f = e.target; let s = f.start.value, en = f.end.value; if (en < s) [s, en] = [en, s];

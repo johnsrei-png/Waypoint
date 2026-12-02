@@ -420,6 +420,7 @@ body.ovopen{overflow:hidden}
 .pi{display:grid;place-items:center;width:1.3em;height:1.3em;border-radius:50%;background:var(--tc);color:#fff}
 .pi svg{width:.75em;height:.75em}
 .pn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prow .pn,.tdrow .pn{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.2;overflow-wrap:anywhere}
 .prow.done .pn{text-decoration:line-through;opacity:.55}
 @media(max-width:700px){.ovl{padding:0}.ovin{border-radius:0}.plist2{columns:auto 2;column-gap:10px;overflow-y:auto;column-fill:balance}.prow{grid-template-columns:3.6em 1.2em minmax(0,1fr)}}
 .pday h3 b{flex:none}
@@ -775,3 +776,40 @@ body.ovopen{overflow:hidden}
 .paytag.nofee{background:#eef1f5;color:#475569;border-color:#cbd3de}
 .pbadge.nofee{background:#eef1f5;color:#475569}
 @media (prefers-color-scheme:dark){.paytag.nofee{background:#232a35;color:#b8c2d1;border-color:#3a4454}.pbadge.nofee{background:#232a35;color:#b8c2d1}}
+
+/* ── trip cover photo + countdown ── */
+.hero.cover{background:linear-gradient(180deg,rgb(0 0 0/.15) 0%,rgb(0 0 0/.35) 45%,rgb(0 0 0/.72) 100%),var(--cover) center/cover no-repeat,var(--hero)}
+.hero.cover::after{display:none}
+.hero.cover .hero-in{padding-block:clamp(72px,14vw,150px) clamp(24px,4vw,40px)}
+.hero.cover h1,.hero.cover .when,.hero.cover .where{text-shadow:0 2px 14px rgb(0 0 0/.35)}
+.hero.cover .stat{background:rgb(0 0 0/.28);border-color:rgb(255 255 255/.22)}
+.cdown{display:inline-flex;align-items:center;gap:6px;margin:0 0 12px;padding:5px 12px;border-radius:999px;background:rgb(255 255 255/.16);border:1px solid rgb(255 255 255/.3);font-size:15px;font-weight:500;backdrop-filter:blur(6px)}
+.cdown b{font-weight:700}
+.cdown.live{background:var(--red);border-color:var(--red)}
+.cdown.live::before{content:"";width:8px;height:8px;border-radius:50%;background:#fff;animation:cdpulse 1.6s ease-in-out infinite}
+@keyframes cdpulse{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){.cdown.live::before{animation:none}}
+.coveredit{display:grid;grid-template-columns:140px minmax(0,1fr);gap:14px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:12px}
+.cvprev{width:140px;aspect-ratio:16/9;border-radius:10px;background:var(--hero) center/cover no-repeat}
+.cvprev.empty{background:linear-gradient(120deg,var(--hero),#1630d6)}
+.cvtxt{display:grid;gap:4px}.cvtxt span{color:var(--mute);font-size:14px}.cvtxt .ph-btns{margin-top:6px}
+@media(max-width:480px){.coveredit{grid-template-columns:1fr}.cvprev{width:100%}}
+
+/* ── All plans: camera only when there's a photo (hover to add on desktop) ── */
+.prow{grid-template-columns:1.5em minmax(0,1fr) auto;position:relative}
+.pcam:not(.has){position:absolute;right:.2em;top:50%;transform:translateY(-50%);opacity:0;background:var(--panel);pointer-events:none}
+@media(hover:hover){.prow:hover .pcam:not(.has),.pcam:not(.has):focus-visible{opacity:1;pointer-events:auto}}
+
+/* ── phones: view switch becomes a bottom tab bar ── */
+@media(max-width:700px){
+  .vsw{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);gap:0;padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--panel) 92%,transparent);backdrop-filter:blur(12px);border:0;border-top:1px solid var(--line);border-radius:0;box-shadow:0 -4px 18px rgb(0 0 0/.06)}
+  .vsw button{flex-direction:column;justify-content:center;gap:2px;min-height:52px;padding:0 4px!important;border-radius:12px;font-size:11.5px;font-weight:600}
+  .vsw .lbl{display:block!important}
+  .vsw button svg{width:52px;height:28px;padding:3px 14px;box-sizing:border-box;border-radius:999px}
+  .vsw button.on{background:transparent;box-shadow:none;color:var(--red)}
+  .vsw button.on svg{background:color-mix(in srgb,var(--red) 12%,transparent)}
+  body{padding-bottom:calc(70px + env(safe-area-inset-bottom))}
+  .fab,body.calmode .fab{bottom:calc(84px + env(safe-area-inset-bottom))}
+  .toast{bottom:calc(158px + env(safe-area-inset-bottom))}
+  select.trip{flex:1 1 auto;min-width:0}
+}
