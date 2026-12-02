@@ -477,8 +477,8 @@ function render() {
     $('#tripSel').innerHTML = act.map(opt).join('') + (arc.length ? `<optgroup label="Archived">${arc.map(opt).join('')}</optgroup>` : '') + '<option disabled>──────────</option><option value="__travels">My travels (globe)…</option><option value="__new">+ New trip…</option>'; }
   if (!view || (view !== 'all' && view !== 'ideas' && view !== 'map' && view !== 'cal' && view !== 'today' && !days.includes(view))) view = days.includes(td) ? 'today' : 'all';
   $('#fab').hidden = !w;
-  document.body.classList.toggle('calmode', view === 'cal');
-  const focus = view === 'cal' || view === 'today';
+  document.body.classList.toggle('calmode', view === 'cal'); document.body.classList.toggle('mapmode', view === 'map');
+  const focus = view === 'cal' || view === 'today' || view === 'map';   // full-width views: no trip header or day sidebar
   $('#vsw').querySelectorAll('[data-vw]').forEach(b => { const on = b.dataset.vw === (['map', 'cal', 'today'].includes(view) ? view : 'list'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
 
   // ── Header stats ──
@@ -617,31 +617,69 @@ async function geocode(q) {
 }
 
 // ── Map view ───────────────────────────────────────────────────────
-let mapDay = 'all', lmap = null, mapState = null;
+let mapDay = null, lmap = null, mapState = null, mlOpen = false;
+// Leaflet draws the pins; MapLibre draws the clean OpenFreeMap base map underneath (no key needed)
+const ML_JS = 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js', ML_CSS = 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css', ML_LEAF = 'https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js';
+const addCss = href => { if (!document.querySelector(`link[href="${href}"]`)) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.appendChild(l); } };
+const addJs = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+const hasWebGL = () => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } };
 function loadLeaflet() {
-  if (window.L) return Promise.resolve();
   if (loadLeaflet.p) return loadLeaflet.p;
-  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
-  return loadLeaflet.p = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+  addCss('https://unpkg.com/leaflet@1.9.4/dist/leaflet.css');
+  const leaf = window.L ? Promise.resolve() : addJs('https://unpkg.com/leaflet@1.9.4/dist/leaflet.js');
+  const gl = hasWebGL() ? (addCss(ML_CSS), addJs(ML_JS).catch(() => null)) : Promise.resolve();
+  return loadLeaflet.p = leaf.then(async () => { await gl; if (window.maplibregl && !L.maplibreGL) await addJs(ML_LEAF).catch(() => null); });
+}
+const OFM = 'https://tiles.openfreemap.org/styles/';
+const mapStyleKey = () => { try { return localStorage.getItem('wp.mapStyle') === 'detailed' ? 'detailed' : 'clean'; } catch (e) { return 'clean'; } };
+const darkUI = () => document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const osmLayer = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: OSM_ATTR });
+function baseLayer(map) {
+  if (!(window.maplibregl && L.maplibreGL)) return osmLayer().addTo(map);
+  const style = OFM + (mapStyleKey() === 'detailed' ? 'liberty' : darkUI() ? 'dark' : 'positron');
+  const lay = L.maplibreGL({ style, attribution: '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">&copy; OpenMapTiles</a> · ' + OSM_ATTR }).addTo(map);
+  // if the clean map can't load (offline before it was ever cached, service down), fall back to standard tiles
+  let ok = false; const fallback = () => { if (ok || !map._loaded || !map.hasLayer(lay)) return; ok = true; map.removeLayer(lay); osmLayer().addTo(map); };
+  try { const gm = lay.getMaplibreMap(); gm.once('load', () => { ok = true; }); gm.on('error', ev => { if (!ok && /style|Failed to fetch|NetworkError/i.test(String(ev?.error?.message || ev?.error || ''))) fallback(); }); } catch (e) {}
+  setTimeout(fallback, 9000);
+  return lay;
+}
+// a colour per day, so a day's stops and route read as one
+const DAYC = ['#e11d48', '#ea580c', '#ca8a04', '#16a34a', '#0891b2', '#2563eb', '#7c3aed', '#c026d3', '#db2777', '#0d9488', '#4f46e5', '#b45309', '#475569'];
+const dayCol = (d, days) => DAYC[Math.max(0, days.indexOf(d)) % DAYC.length];
+// open the map on today (during the trip) or the first day with real stops, rather than all 70 pins at once
+function defaultMapDay(days, its) {
+  const has = d => its.some(i => i.day === d && i.lat != null && i.type !== 'flight'), td = today();
+  if (days.includes(td) && has(td)) return td;
+  return days.find(d => d >= td && has(d)) || days.find(has) || 'all';
 }
 function mapView(t, days, its) {
-  if (mapDay !== 'all' && !days.includes(mapDay)) mapDay = 'all';
-  const pins = its.filter(i => i.day && i.lat != null && (mapDay === 'all' || i.day === mapDay)).sort((a, b) => a.day.localeCompare(b.day) || byPos(a, b));
-  const missing = its.filter(i => i.day && i.place && i.lat == null && (mapDay === 'all' || i.day === mapDay));
-  const fchip = (id, label) => `<button class="mchip${mapDay === id ? ' on' : ''}" data-mf="${esc(id)}">${label}</button>`;
-  const filters = fchip('all', 'All days') + days.map(d => its.some(i => i.day === d && i.lat != null) ? fchip(d, fmt(d, {weekday:'short', month:'short', day:'numeric'})) : '').join('');
+  if (!mapDay || (mapDay !== 'all' && !days.includes(mapDay))) mapDay = defaultMapDay(days, its);
+  const all = mapDay === 'all';
+  const pins = its.filter(i => i.day && i.lat != null && (all || i.day === mapDay)).sort((a, b) => a.day.localeCompare(b.day) || byPos(a, b));
+  const missing = its.filter(i => i.day && i.place && i.lat == null && (all || i.day === mapDay));
+  const fchip = (id, label, col) => `<button class="mchip${mapDay === id ? ' on' : ''}" data-mf="${esc(id)}">${col ? `<i style="background:${col}"></i>` : ''}${label}</button>`;
+  const filters = days.map(d => its.some(i => i.day === d && i.lat != null) ? fchip(d, fmt(d, {weekday:'short', day:'numeric'}), dayCol(d, days)) : '').join('') + fchip('all', 'Whole trip');
   let num = 0, lastDay = '';
-  const list = pins.map(i => { if (mapDay === 'all' && i.day !== lastDay) { lastDay = i.day; num = 0; } num++; return `<button class="mrow" data-pin="${esc(i.id)}"><span class="mnum" style="${tcol(i.type)}">${mapDay === 'all' ? '' : num}</span><span class="mx"><strong>${esc(i.title)}</strong><em>${mapDay === 'all' ? fmt(i.day, {weekday:'short', month:'short', day:'numeric'}) : ''}${i.start ? (mapDay === 'all' ? ' · ' : '') + esc(t12(i.start)) : ''}</em></span></button>`; }).join('');
-  const title = mapDay === 'all' ? 'Every stop' : `${fmt(mapDay, {weekday:'long', month:'long', day:'numeric'})}`;
-  const sub = mapDay !== 'all' && cur()?.titles?.[mapDay] ? `<p class="dtitle">${esc(cur().titles[mapDay])}</p>` : `<p class="dtitle">${pins.length} place${pins.length == 1 ? '' : 's'} on the map${mapDay === 'all' ? ' · pick a day to see its route' : ''}</p>`;
-  let total = 0; if (mapDay !== 'all') { const mb = morningBase(t, mapDay), nb = nightBase(t, mapDay), g = pins.filter(i => i.type !== 'flight'); const path = [...(mb?.lat != null && g.length ? [mb] : []), ...g, ...(nb?.lat != null && g.length ? [nb] : [])]; for (let k = 1; k < path.length; k++) total += hav(path[k-1], path[k]); }
-  return `<div class="dhead"><div class="dbadge idea map">${'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg>'}</div><div class="dh"><h2>${title}</h2>${sub}</div>${total ? `<span class="dcount">${fmtDist(total)} route</span>` : ''}</div>
+  const list = pins.map(i => { const hdr = all && i.day !== lastDay ? `<p class="mlday"><i style="background:${dayCol(i.day, days)}"></i>${fmt(i.day, {weekday:'long', month:'short', day:'numeric'})}</p>` : ''; if (i.day !== lastDay) { lastDay = i.day; num = 0; } num++;
+    return `${hdr}<button class="mrow" data-pin="${esc(i.id)}"><span class="mnum" style="--tc:${dayCol(i.day, days)}">${num}</span><span class="mx"><strong>${esc(i.title)}</strong><em>${i.start ? esc(t12(i.start)) + ' · ' : ''}${esc(ty(tkey(i.type)).label)}</em></span></button>`; }).join('');
+  const title = all ? 'Whole trip' : `${fmt(mapDay, {weekday:'long', month:'long', day:'numeric'})}`;
+  const sub = !all && cur()?.titles?.[mapDay] ? `<p class="dtitle">${esc(cur().titles[mapDay])}</p>` : `<p class="dtitle">${pins.length} place${pins.length == 1 ? '' : 's'} on the map${all ? ' · pick a day to see its route' : ''}</p>`;
+  let total = 0; if (!all) { const mb = morningBase(t, mapDay), nb = nightBase(t, mapDay), g = pins.filter(i => i.type !== 'flight'); const path = [...(mb?.lat != null && g.length ? [mb] : []), ...g, ...(nb?.lat != null && g.length ? [nb] : [])]; for (let k = 1; k < path.length; k++) total += hav(path[k-1], path[k]); }
+  const sk = mapStyleKey();
+  const legendDays = days.filter(d => its.some(i => i.day === d && i.lat != null));
+  return `<div class="dhead mapdh"><div class="dbadge idea map">${'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg>'}</div><div class="dh"><h2>${title}</h2>${sub}</div>${total ? `<span class="dcount">${fmtDist(total)} route</span>` : ''}</div>
     <div class="mfilters">${filters}</div>
-    <div class="mapwrap"><div id="map" role="region" aria-label="Map of stops"><p class="status" style="padding:20px">Loading map…</p></div><div class="mlist">${list || '<p class="status" style="padding:12px">No mapped places yet.</p>'}</div></div>
+    <div class="mapwrap"><div class="mstage"><div id="map" role="region" aria-label="Map of stops"><p class="status" style="padding:20px">Loading map…</p></div>
+      <div class="mtools"><div class="mseg" role="group" aria-label="Map style"><button data-ms="clean" class="${sk === 'clean' ? 'on' : ''}" aria-pressed="${sk === 'clean'}">Clean</button><button data-ms="detailed" class="${sk === 'detailed' ? 'on' : ''}" aria-pressed="${sk === 'detailed'}">Detailed</button></div>
+        ${all && legendDays.length ? `<details class="mlegend"${innerWidth > 820 ? ' open' : ''}><summary>Days</summary><div>${legendDays.map(d => `<button data-mf="${esc(d)}"><i style="background:${dayCol(d, days)}"></i>${fmt(d, {weekday:'short', month:'short', day:'numeric'})}</button>`).join('')}</div></details>` : ''}</div></div>
+      <div class="mlist${mlOpen ? ' open' : ''}"><button class="mlhead" id="mlHead" aria-expanded="${mlOpen}"><span class="grab"></span><b>${pins.length} stop${pins.length == 1 ? '' : 's'}</b>${total ? `<span>${fmtDist(total)} route</span>` : ''}<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="mlbody">${list || '<p class="status" style="padding:12px">No mapped places yet.</p>'}</div></div></div>
     ${missing.length ? `<p class="mmiss">${missing.length} place${missing.length == 1 ? ' isn’t' : 's aren’t'} on the map yet (${missing.slice(0, 3).map(i => esc(i.title)).join(', ')}${missing.length > 3 ? '…' : ''}). ${canEdit(t) ? '<button class="link" id="locate">Find them</button>' : ''}</p>` : ''}`;
 }
 async function initMap(t, days, its) {
   app.querySelectorAll('[data-mf]').forEach(b => b.onclick = () => { mapDay = b.dataset.mf; mapState = null; render(); });
+  const onChip = app.querySelector('.mfilters .mchip.on'); if (onChip) { const bar = onChip.parentElement, r = onChip.getBoundingClientRect(), br = bar.getBoundingClientRect(); bar.scrollLeft += r.left - br.left - (br.width - r.width) / 2; }
   const loc = $('#locate'); if (loc) loc.onclick = async () => {
     const todo = its.filter(i => i.day && i.place && i.lat == null && (mapDay === 'all' || i.day === mapDay));
     loc.disabled = true; let found = 0;
@@ -658,39 +696,49 @@ async function initMap(t, days, its) {
   el.innerHTML = '';
   if (lmap) { try { mapState = { c: lmap.getCenter(), z: lmap.getZoom(), day: mapState?.day }; lmap.remove(); } catch (e) {} }
   lmap = L.map(el, { zoomControl: true, scrollWheelZoom: true });
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(lmap);
-  const pins = its.filter(i => i.day && i.lat != null && (mapDay === 'all' || i.day === mapDay)).sort((a, b) => a.day.localeCompare(b.day) || byPos(a, b));
+  baseLayer(lmap);
+  const all = mapDay === 'all';
+  const pins = its.filter(i => i.day && i.lat != null && (all || i.day === mapDay)).sort((a, b) => a.day.localeCompare(b.day) || byPos(a, b));
+  // the other days' stops, faint, for context; tap one to jump to that day
+  if (!all) for (const i of its.filter(i => i.day && i.day !== mapDay && i.lat != null && i.type !== 'flight')) {
+    L.circleMarker([i.lat, i.lng], { radius: 4, weight: 1, color: '#fff', fillColor: '#64748b', fillOpacity: .45, opacity: .7 }).addTo(lmap)
+      .bindTooltip(`${esc(i.title)} · ${fmt(i.day, {weekday:'short', day:'numeric'})}`, { direction: 'top' }).on('click', () => { mapDay = i.day; mapState = null; render(); });
+  }
   const marks = {}; let num = 0, lastDay = '';
   for (const i of pins) {
     if (i.day !== lastDay) { lastDay = i.day; num = 0; } num++;
-    const tp = tkey(i.type);
-    const icon = L.divIcon({ className: '', html: `<span class="pin${mapDay === 'all' ? ' small' : ''}" style="${tcol(tp)}">${mapDay === 'all' ? '' : num}</span>`, iconSize: mapDay === 'all' ? [16, 16] : [30, 30], iconAnchor: mapDay === 'all' ? [8, 8] : [15, 15] });
-    const m = L.marker([i.lat, i.lng], { icon, title: i.title }).addTo(lmap);
+    const col = dayCol(i.day, days);
+    const icon = all ? L.divIcon({ className: '', html: `<span class="pin small" style="--tc:${col}"></span>`, iconSize: [16, 16], iconAnchor: [8, 8] })
+      : L.divIcon({ className: '', html: `<span class="pin" style="--tc:${col}">${num}</span>`, iconSize: [30, 30], iconAnchor: [15, 15] });
+    const m = L.marker([i.lat, i.lng], { icon, title: i.title, riseOnHover: true }).addTo(lmap);
     const pop = document.createElement('div'); pop.className = 'mpop';
     const h = document.createElement('strong'); h.textContent = i.title; pop.appendChild(h);
     const sm = document.createElement('span'); sm.textContent = fmt(i.day, {weekday:'short', month:'short', day:'numeric'}) + (i.start ? ' · ' + t12(i.start) : ''); pop.appendChild(sm);
     const b = document.createElement('button'); b.className = 'link'; b.textContent = 'Open details'; b.onclick = () => openItem(i); pop.appendChild(b);
     m.bindPopup(pop); marks[i.id] = m;
   }
-  const homes = mapDay === 'all' ? lodgingOf(t) : [morningBase(t, mapDay), nightBase(t, mapDay)].filter(Boolean);
+  const homes = all ? lodgingOf(t) : [morningBase(t, mapDay), nightBase(t, mapDay)].filter(Boolean);
   const seenH = new Set();
   for (const h of homes) { if (h.lat == null || seenH.has(h.name)) continue; seenH.add(h.name);
     L.marker([h.lat, h.lng], { icon: L.divIcon({ className: '', html: `<span class="pin homepin">${HOUSE}</span>`, iconSize: [32, 32], iconAnchor: [16, 16] }), title: h.name, zIndexOffset: -100 }).addTo(lmap).bindPopup(`<div class="mpop"><strong>${esc(h.name)}</strong><span>${fmt(h.from, {month:'short', day:'numeric'})} – ${fmt(h.to, {month:'short', day:'numeric'})}</span></div>`); }
-  if (mapDay !== 'all') { const mb = morningBase(t, mapDay), nb = nightBase(t, mapDay), ground = pins.filter(i => i.type !== 'flight');
+  if (!all) { const mb = morningBase(t, mapDay), nb = nightBase(t, mapDay), ground = pins.filter(i => i.type !== 'flight');
     const path = [...(mb?.lat != null && ground.length ? [mb] : []), ...ground, ...(nb?.lat != null && ground.length ? [nb] : [])];
-    if (path.length > 1) L.polyline(path.map(i => [i.lat, i.lng]), { color: '#0019a8', weight: 3, opacity: .7, dashArray: '6 8' }).addTo(lmap); }
-  if (false) L.polyline(pins.map(i => [i.lat, i.lng]), { color: '#0019a8', weight: 3, opacity: .7, dashArray: '6 8' }).addTo(lmap);
+    if (path.length > 1) { const ll = path.map(i => [i.lat, i.lng]);
+      L.polyline(ll, { color: '#fff', weight: 7, opacity: .85 }).addTo(lmap);
+      L.polyline(ll, { color: dayCol(mapDay, days), weight: 3.5, opacity: .9, dashArray: '1 8', lineCap: 'round' }).addTo(lmap); } }
   if (mapState && mapState.day === mapDay) lmap.setView(mapState.c, mapState.z);
   else if (pins.length) {
-    // In "All days", frame where most stops are (ignore far-off airports at home).
+    // frame where most stops are (ignore far-off airports at home)
     let pts = pins.map(i => [i.lat, i.lng]);
-    if (mapDay === 'all' && pts.length > 4) { const mid = [...pts].sort((a, b) => a[0] - b[0])[pts.length >> 1], md = [...pts].sort((a, b) => a[1] - b[1])[pts.length >> 1]; const near = pts.filter(p => hav({lat:p[0], lng:p[1]}, {lat:mid[0], lng:md[1]}) < 150); if (near.length >= pts.length / 2) pts = near; }
-    lmap.fitBounds(pts, { padding: [36, 36], maxZoom: 16 });
+    if (pts.length > 2) { const mid = [...pts].sort((a, b) => a[0] - b[0])[pts.length >> 1], md = [...pts].sort((a, b) => a[1] - b[1])[pts.length >> 1]; const near = pts.filter(p => hav({lat:p[0], lng:p[1]}, {lat:mid[0], lng:md[1]}) < 150); if (near.length >= pts.length / 2) pts = near; }
+    lmap.fitBounds(pts, { padding: [40, 40], paddingBottomRight: innerWidth <= 820 ? [40, 90] : [40, 40], maxZoom: 16 });
   } else lmap.setView([20, 0], 2);
   mapState = { ...(mapState || {}), day: mapDay };
   lmap.on('moveend', () => { mapState = { c: lmap.getCenter(), z: lmap.getZoom(), day: mapDay }; });
-  app.querySelectorAll('[data-pin]').forEach(b => b.onclick = () => { const m = marks[b.dataset.pin]; if (!m) return; lmap.setView(m.getLatLng(), Math.max(lmap.getZoom(), 15)); m.openPopup(); });
+  const ml = app.querySelector('.mlist');
+  app.querySelectorAll('[data-pin]').forEach(b => b.onclick = () => { const m = marks[b.dataset.pin]; if (!m) return; if (innerWidth <= 820) { mlOpen = false; ml.classList.remove('open'); $('#mlHead').setAttribute('aria-expanded', 'false'); } lmap.setView(m.getLatLng(), Math.max(lmap.getZoom(), 15)); m.openPopup(); });
+  $('#mlHead').onclick = () => { mlOpen = !ml.classList.contains('open'); ml.classList.toggle('open', mlOpen); $('#mlHead').setAttribute('aria-expanded', String(mlOpen)); };
+  app.querySelectorAll('[data-ms]').forEach(b => b.onclick = () => { try { localStorage.setItem('wp.mapStyle', b.dataset.ms); } catch (e) {} mapState = { c: lmap.getCenter(), z: lmap.getZoom(), day: mapDay }; render(); });
   setTimeout(() => lmap && lmap.invalidateSize(), 50);
 }
 

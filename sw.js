@@ -3,7 +3,7 @@
 // - Libraries, fonts, plan photos and profile pictures: saved after the first load.
 // - Map tiles you've looked at: saved (capped), so maps you've seen still draw.
 // - Supabase data and auth requests are never touched here; the app keeps its own saved copy.
-const SHELL = 'wp-shell-v2', MEDIA = 'wp-media-v1', TILES = 'wp-tiles-v1';
+const SHELL = 'wp-shell-v3', MEDIA = 'wp-media-v1', TILES = 'wp-tiles-v1';
 const APP_FILES = ['./', 'index.html', 'app.js', 'styles.css', 'config.js', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'manifest.webmanifest'];
 const LIBS = [
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js',
@@ -62,7 +62,9 @@ self.addEventListener('fetch', e => {
   if (/\/(rest|auth|realtime|functions)\/v1\//.test(url.pathname)) return;  // live data: the app handles offline itself
   if (url.pathname.includes('/storage/v1/object/sign/')) return;            // short-lived links
   if (url.origin === location.origin) return e.respondWith(networkFirst(req));
-  if (url.hostname === 'tile.openstreetmap.org') return e.respondWith(cacheFirst(req, TILES, 1500));
+  // map style + tile index change when OpenFreeMap updates, so fetch those fresh; tiles, fonts and icons can come from cache
+  if (url.hostname === 'tiles.openfreemap.org' && !/\.(pbf|png|webp|json)$/.test(url.pathname.replace(/^\/styles\/.*/, ''))) return e.respondWith(networkFirst(req));
+  if (url.hostname === 'tile.openstreetmap.org' || url.hostname === 'tiles.openfreemap.org') return e.respondWith(cacheFirst(req, TILES, 3000));
   if (url.pathname.includes('/storage/v1/object/public/') || /fonts\.(googleapis|gstatic)\.com|cdn\.jsdelivr\.net|unpkg\.com/.test(url.hostname))
     return e.respondWith(cacheFirst(req, url.pathname.includes('/storage/') ? MEDIA : SHELL));
 });
