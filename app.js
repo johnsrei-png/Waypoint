@@ -137,7 +137,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && me
 
 // ── Auth: email + password accounts, with the passenger's name ─────
 function showSignIn(mode = 'in', note = '') {
-  ['#fab','#tripSel','#newTrip','#acct','#topMap'].forEach(s => $(s).hidden = true);
+  ['#fab','#tripSel','#newTrip','#acct','#vsw'].forEach(s => $(s).hidden = true);
   sync.textContent = '';
   const up = mode === 'up';
   app.innerHTML = `<section class="welcome auth"><div class="authtxt"><h1>${up ? 'Join the trip' : 'Where are you headed?'}</h1><p>${up ? 'Create your Waypoint account. If someone invited you, use the email they invited and their trip will be waiting.' : 'Sign in to plan trips day by day and see them on every device.'}</p></div>
@@ -176,7 +176,7 @@ function showSignIn(mode = 'in', note = '') {
 
 // First sign-in without a name (e.g. accounts made before passengers existed)
 function showProfileSetup() {
-  ['#fab','#tripSel','#newTrip','#topMap'].forEach(s => $(s).hidden = true);
+  ['#fab','#tripSel','#newTrip','#vsw'].forEach(s => $(s).hidden = true);
   app.innerHTML = `<section class="welcome auth"><div class="authtxt"><h1>One more thing</h1><p>Add your name so your fellow passengers know who’s who. Set a password too, so you can sign in on any device without waiting for an email.</p></div>
     <div class="authcard"><form class="signin" id="profForm"><div class="row"><label>First name<input name="first" required autocomplete="given-name" maxlength="40"></label><label>Last name<input name="last" required autocomplete="family-name" maxlength="40"></label></div>
     <label>Password <span class="opt">(optional)</span><input type="password" name="password" minlength="6" autocomplete="new-password" placeholder="At least 6 characters"></label>
@@ -235,8 +235,9 @@ $('#signOut').onclick = async () => { closeSheets(); await sb.auth.signOut(); };
 // ── Render ─────────────────────────────────────────────────────────
 function render() {
   if (!loaded || !me) return;
+  if (drag) { drag.pending = true; return; }
   $('#tripSel').hidden = !trips.length; $('#newTrip').hidden = !trips.length;
-  $('#topMap').hidden = !trips.length;
+  $('#vsw').hidden = !trips.length;
   if (!trips.length) {
     $('#fab').hidden = true;
     app.innerHTML = `<section class="welcome"><h1>Where are you headed?</h1><p>Make a trip, then add flights, stays, sights and meals to each day. Trips others share with you will show up here too.</p><button class="primary" id="firstTrip">Plan your first trip</button></section>`;
@@ -247,9 +248,9 @@ function render() {
   try { localStorage.setItem('wp.trip', curId); } catch (e) {}
   const t = cur(), w = canEdit(t), days = daysOf(t), its = items.filter(i => i.trip === curId), td = today();
   $('#tripSel').innerHTML = trips.map(x => `<option value="${esc(x.id)}"${x.id === curId ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
-  if (!view || (view !== 'all' && view !== 'ideas' && view !== 'map' && !days.includes(view))) view = days.includes(td) ? td : 'all';
+  if (!view || (view !== 'all' && view !== 'ideas' && view !== 'map' && view !== 'cal' && !days.includes(view))) view = days.includes(td) ? td : 'all';
   $('#fab').hidden = !w;
-  { const tm = $('#topMap'), onMap = view === 'map'; tm.classList.toggle('on', onMap); tm.querySelector('.lbl').textContent = onMap ? 'Itinerary' : 'Map'; tm.setAttribute('aria-label', onMap ? 'Back to itinerary' : 'Map'); }
+  $('#vsw').querySelectorAll('[data-vw]').forEach(b => { const on = b.dataset.vw === (view === 'map' ? 'map' : view === 'cal' ? 'cal' : 'list'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
 
   // ── Header stats ──
   let count = { big:'', small:'' };
@@ -280,6 +281,7 @@ function render() {
       days.map(d => dayTile(d, its.filter(i => i.day === d).sort(byPos), td, w, openSet.has(d))).join('');
   }
   else if (view === 'map') body = mapView(t, days, its);
+  else if (view === 'cal') body = calView(t, days, its, w);
   else if (view === 'ideas') { const l = its.filter(i => !i.day).sort(byPos); body = `<div class="dhead"><div class="dbadge idea">${iconSvg('note')}</div><div class="dh"><h2>Ideas</h2><p class="dtitle">Not on a day yet. Tap one to schedule it.</p></div></div>` + (l.length ? `<ol class="tl">${l.map(card).join('')}</ol>` : emptyBox('No ideas saved', 'Park places you might visit here, then move them onto a day.', w ? '' : undefined)); }
   else body = dayBlock(view, its.filter(i => i.day === view).sort(byPos), td, false, w);
 
@@ -289,8 +291,8 @@ function render() {
         <p class="when">${fmt(t.start,{weekday:'short',month:'long',day:'numeric'})} – ${fmt(t.end,{weekday:'short',month:'long',day:'numeric',year:'numeric'})}</p>
         <div class="hacts">${w ? `<button class="hbtn" id="editTrip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Trip settings</button>` : ''}${role}</div>${paxStrip(t)}</div>
       <div class="stats">${stats}</div></div></section>
-    <nav class="days" aria-label="Days"><div class="in days-in">${strip}</div></nav>
-    <div class="in layout"><aside class="side" aria-label="Days">${side}</aside><div class="mainc">${body}</div></div>`;
+    <nav class="days${view === 'cal' ? ' hide' : ''}" aria-label="Days"><div class="in days-in">${strip}</div></nav>
+    <div class="in layout${view === 'cal' ? ' wide' : ''}"><aside class="side" aria-label="Days">${side}</aside><div class="mainc">${body}</div></div>`;
 
   app.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; render(); window.scrollTo({top: Math.min(window.scrollY, app.querySelector('.layout').offsetTop - 70)}); });
   app.querySelectorAll('.card').forEach(b => b.onclick = e => { if (e.target.closest('a')) return; openItem(items.find(i => i.id === b.dataset.id)); });
@@ -298,6 +300,7 @@ function render() {
   app.querySelectorAll('details.dtile').forEach(dt => dt.addEventListener('toggle', () => { const o = getOpen(t.id, days, td); dt.open ? o.add(dt.dataset.day) : o.delete(dt.dataset.day); saveOpen(t.id, o); }));
   app.querySelectorAll('[data-mapday]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); mapDay = b.dataset.mapday; view = 'map'; render(); window.scrollTo({ top: 0 }); });
   if (view === 'map') initMap(t, days, its);
+  if (view === 'cal') initCal(t, days, its, w);
   const ea = $('#expAll'), ca = $('#colAll');
   if (ea) ea.onclick = () => { saveOpen(t.id, new Set(days)); render(); };
   if (ca) ca.onclick = () => { saveOpen(t.id, new Set()); render(); };
@@ -412,6 +415,159 @@ async function initMap(t, days, its) {
   setTimeout(() => lmap && lmap.invalidateSize(), 50);
 }
 
+
+// ── Calendar view: days side by side, drag to reschedule ───────────
+const HH = 56, SNAP = 15;                       // px per hour, minutes per snap
+const toMin = t => { if (!t) return null; const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const toHHMM = m => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
+let drag = null, calScroll = null;
+function calRange(its) {
+  let lo = 7 * 60, hi = 23 * 60;
+  for (const i of its) { const s = toMin(i.start); if (s == null) continue; const e = toMin(i.end) ?? s + 60; lo = Math.min(lo, s); hi = Math.max(hi, e > s ? e : s + 60); }
+  return [Math.floor(lo / 60) * 60, Math.min(24 * 60, Math.ceil(hi / 60) * 60)];
+}
+function layoutDay(evs) {                       // side-by-side columns for overlapping plans
+  evs.sort((a, b) => a.s - b.s || b.e - a.e);
+  let group = [], end = -1;
+  const flush = () => { const cols = []; for (const e of group) { let c = cols.findIndex(x => x <= e.s); if (c < 0) { c = cols.length; cols.push(0); } cols[c] = e.e; e.col = c; } for (const e of group) e.n = cols.length; group = []; };
+  for (const e of evs) { if (e.s >= end && group.length) flush(); group.push(e); end = Math.max(end, e.e); }
+  flush(); return evs;
+}
+function calView(t, days, its, w) {
+  const timed = its.filter(i => i.day && i.start);
+  const [lo, hi] = calRange(timed), H = (hi - lo) / 60 * HH, td = today();
+  const hours = []; for (let m = lo; m < hi; m += 60) hours.push(m);
+  const head = days.map(d => `<div class="chead${d === td ? ' today' : ''}" data-day="${esc(d)}"><b>${fmt(d,{weekday:'short'})} ${fmt(d,{day:'numeric'})}</b><span>${esc(t.titles?.[d] || '')}</span></div>`).join('');
+  const any = days.map(d => `<div class="cany" data-day="${esc(d)}">${its.filter(i => i.day === d && !i.start).sort(byPos).map(i => `<div class="cchip${w ? ' dr' : ''}" data-id="${esc(i.id)}" style="${tcol(i.type)}">${svg(i.type)}<span>${esc(i.title)}</span></div>`).join('')}</div>`).join('');
+  const cols = days.map(d => {
+    const evs = layoutDay(timed.filter(i => i.day === d).map(i => { const s = toMin(i.start), e0 = toMin(i.end); const e = e0 != null && e0 > s ? e0 : s + 60; return { i, s, e, open: e0 == null || e0 <= s }; }));
+    return `<div class="ccol${d === td ? ' today' : ''}" data-day="${esc(d)}" style="height:${H}px">${evs.map(({ i, s, e, col, n, open }) => {
+      const top = (s - lo) / 60 * HH, ht = Math.max((e - s) / 60 * HH, 24), short = ht < 44;
+      return `<div class="cev${w ? ' dr' : ''}${short ? ' short' : ''}${i.done ? ' done' : ''}" data-id="${esc(i.id)}" style="${tcol(i.type)};top:${top}px;height:${ht - 2}px;left:calc(${col} * 100% / ${n} + 2px);width:calc(100% / ${n} - 4px)">
+        <span class="ct">${esc(t12(i.start))}${open ? '' : '–' + esc(t12(i.end))}</span><span class="cn">${svg(i.type)}${esc(i.title)}</span>${w ? '<span class="rz" aria-hidden="true"></span>' : ''}</div>`; }).join('')}</div>`;
+  }).join('');
+  const nowLine = days.includes(td) ? (() => { const n = new Date(), m = n.getHours() * 60 + n.getMinutes(); return m >= lo && m <= hi ? m : null; })() : null;
+  return `<div class="calhead"><div class="dh"><h2>Calendar</h2><p class="dtitle">${w ? 'Drag a plan to move it, drag its bottom edge to change its length, or tap it to open. On a phone, press and hold to drag.' : 'Tap a plan to see its details.'}</p></div></div>
+    <div class="cal" id="cal" style="--days:${days.length};--hh:${HH}px">
+      <div class="cgrid" style="grid-template-columns:56px repeat(${days.length}, minmax(168px, 1fr))">
+        <div class="ccorner"></div>${head}
+        <div class="canylbl">Any time</div>${any}
+        <div class="cgut" style="height:${H}px">${hours.map(m => `<span style="top:${(m - lo) / 60 * HH}px">${t12(toHHMM(m)).replace(':00', '')}</span>`).join('')}</div>${cols}
+      </div>
+    </div>`
+    + (nowLine != null ? `<style>.ccol.today::after{top:${(nowLine - lo) / 60 * HH}px}</style>` : '')
+    + `<script type="application/json" id="calmeta">${JSON.stringify({ lo, hi })}</script>`;
+}
+function initCal(t, days, its, w) {
+  const cal = $('#cal'); if (!cal) return;
+  const { lo, hi } = JSON.parse($('#calmeta').textContent);
+  // keep the scroll position across re-renders; first time, jump to today (or the first day) around 8am
+  if (calScroll && calScroll.trip === t.id) { cal.scrollLeft = calScroll.x; cal.scrollTop = calScroll.y; }
+  else { const tc = cal.querySelector('.chead.today'); cal.scrollLeft = tc ? tc.offsetLeft - 56 : 0; cal.scrollTop = Math.max(0, (8 * 60 - lo) / 60 * HH); }
+  cal.addEventListener('scroll', () => { calScroll = { trip: t.id, x: cal.scrollLeft, y: cal.scrollTop }; }, { passive: true });
+  cal.addEventListener('touchmove', e => { if (drag && drag.live) e.preventDefault(); }, { passive: false });
+  cal.querySelectorAll('.cev, .cchip').forEach(el => el.addEventListener('pointerdown', e => startDrag(e, el, t, w, lo, hi)));
+}
+function startDrag(e, el, t, w, lo, hi) {
+  if (e.button > 0) return;
+  const it = items.find(x => x.id === el.dataset.id); if (!it) return;
+  const resize = !!e.target.closest('.rz');
+  const s0 = toMin(it.start), e0 = toMin(it.end), dur = s0 != null && e0 != null && e0 > s0 ? e0 - s0 : 60;
+  const r = el.getBoundingClientRect();
+  drag = { it, el, resize, x0: e.clientX, y0: e.clientY, grab: s0 != null ? (e.clientY - r.top) / HH * 60 : 15, dur, live: false, lo, hi, w, ghost: null, target: null, pid: e.pointerId };
+  const touch = e.pointerType === 'touch';
+  if (touch && w) drag.timer = setTimeout(() => { if (drag) { goLive(); navigator.vibrate?.(15); } }, 350);
+  const move = ev => {
+    if (!drag) return;
+    const dx = ev.clientX - drag.x0, dy = ev.clientY - drag.y0;
+    if (!drag.live) {
+      if (Math.hypot(dx, dy) < 6) return;
+      if (touch || !w) { clearTimeout(drag.timer); end(null, true); return; }   // touch moved before hold → it's a scroll
+      goLive();
+    }
+    ev.preventDefault(); track(ev);
+  };
+  const up = ev => end(ev, false);
+  function end(ev, cancelled) {
+    clearTimeout(drag?.timer);
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+    const d = drag; drag = null; stopAuto();
+    if (!d) return;
+    document.body.classList.remove('dragging'); d.el.classList.remove('lifted'); d.ghost?.remove();
+    if (!d.live) { if (!cancelled && ev && ev.type === 'pointerup') openItem(d.it); if (d.pending) render(); return; }
+    commit(d);
+  }
+  window.addEventListener('pointermove', move, { passive: false }); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+}
+function goLive() {
+  drag.live = true; document.body.classList.add('dragging'); drag.el.classList.add('lifted');
+  const g = document.createElement('div'); g.className = 'cghost'; g.style.cssText = tcol(drag.it.type);
+  g.innerHTML = `<span class="ct"></span><span class="cn">${svg(drag.it.type)}${esc(drag.it.title)}</span>`;
+  drag.ghost = g; startAuto();
+}
+function track(ev) {
+  const d = drag; d.cx = ev.clientX; d.cy = ev.clientY;
+  const cal = $('#cal'), hit = document.elementsFromPoint(ev.clientX, ev.clientY);
+  if (d.resize) {
+    const col = d.el.closest('.ccol'), rr = col.getBoundingClientRect();
+    const s = toMin(d.it.start); let e = Math.round(((ev.clientY - rr.top) / HH * 60 + d.lo) / SNAP) * SNAP;
+    e = Math.min(Math.max(e, s + SNAP), 24 * 60 - 1);
+    d.target = { day: d.it.day, start: d.it.start, end: toHHMM(e) };
+    if (d.ghost.parentNode !== col) col.appendChild(d.ghost);
+    Object.assign(d.ghost.style, { top: (s - d.lo) / 60 * HH + 'px', height: (e - s) / 60 * HH - 2 + 'px', left: '2px', width: 'calc(100% - 4px)' });
+    d.ghost.querySelector('.ct').textContent = `${t12(d.it.start)}–${t12(toHHMM(e))}`;
+    return;
+  }
+  const anyCell = hit.find(x => x.classList?.contains('cany')), col = hit.find(x => x.classList?.contains('ccol'));
+  if (anyCell) {
+    d.target = { day: anyCell.dataset.day, start: '', end: '' };
+    if (d.ghost.parentNode !== anyCell) anyCell.appendChild(d.ghost);
+    Object.assign(d.ghost.style, { position: 'relative', top: '', left: '', width: '', height: '30px' });
+    d.ghost.querySelector('.ct').textContent = 'Any time';
+  } else if (col) {
+    const rr = col.getBoundingClientRect();
+    let s = Math.round(((ev.clientY - rr.top) / HH * 60 - d.grab + d.lo) / SNAP) * SNAP;
+    s = Math.min(Math.max(s, d.lo), Math.min(d.hi, 24 * 60) - SNAP);
+    const e = Math.min(s + d.dur, 24 * 60 - 1);
+    d.target = { day: col.dataset.day, start: toHHMM(s), end: d.it.end || d.it.start ? toHHMM(e) : '' };
+    if (!d.it.start) d.target.end = '';
+    if (d.ghost.parentNode !== col) col.appendChild(d.ghost);
+    Object.assign(d.ghost.style, { position: 'absolute', top: (s - d.lo) / 60 * HH + 'px', height: Math.max(d.dur / 60 * HH, 24) - 2 + 'px', left: '2px', width: 'calc(100% - 4px)' });
+    d.ghost.querySelector('.ct').textContent = `${fmt(col.dataset.day, {weekday:'short'})} · ${t12(toHHMM(s))}${d.target.end ? '–' + t12(d.target.end) : ''}`;
+  }
+}
+let autoRaf = null;
+function startAuto() {
+  const step = () => {
+    const cal = $('#cal'); if (!drag || !cal || drag.cx == null) { autoRaf = requestAnimationFrame(step); return; }
+    const r = cal.getBoundingClientRect(), m = 48, sp = 14;
+    let dx = 0, dy = 0;
+    if (drag.cx < r.left + 56 + m) dx = -sp; else if (drag.cx > r.right - m) dx = sp;
+    if (drag.cy < r.top + m + 40) dy = -sp; else if (drag.cy > r.bottom - m) dy = sp;
+    if (drag.cy > window.innerHeight - 40) window.scrollBy(0, sp); else if (drag.cy < 80) window.scrollBy(0, -sp);
+    if (dx || dy) { cal.scrollLeft += dx; cal.scrollTop += dy; track({ clientX: drag.cx, clientY: drag.cy }); }
+    autoRaf = requestAnimationFrame(step);
+  };
+  autoRaf = requestAnimationFrame(step);
+}
+function stopAuto() { if (autoRaf) cancelAnimationFrame(autoRaf); autoRaf = null; }
+async function commit(d) {
+  const tg = d.target, it = d.it;
+  if (!tg || (tg.day === it.day && tg.start === (it.start || '') && tg.end === (it.end || ''))) { render(); return; }
+  const before = { day: it.day, start: it.start, end: it.end, pos: it.pos };
+  const pos = (tg.day !== it.day || tg.start !== it.start) ? slotPos(tg.day, tg.start, it.id) : it.pos;
+  Object.assign(it, { day: tg.day, start: tg.start, end: tg.end, pos });      // show it moved right away
+  render();
+  const { error } = await sb.from('items').update({ day: tg.day, start_time: tg.start || null, end_time: tg.end || null, pos }).eq('id', it.id);
+  if (error) { Object.assign(it, before); render(); return fail(error); }
+  toast(`${it.title} → ${fmt(tg.day, {weekday:'short', month:'short', day:'numeric'})}${tg.start ? ', ' + t12(tg.start) : ' (any time)'}`, async () => {
+    Object.assign(it, before); render();
+    const r = await sb.from('items').update({ day: before.day || null, start_time: before.start || null, end_time: before.end || null, pos: before.pos ?? null }).eq('id', it.id);
+    if (r.error) fail(r.error); else reload();
+  });
+  reload();
+}
+
 // ── Collapsible day tiles (Whole trip view) ────────────────────────
 const openMem = {};
 function getOpen(tripId, days, td) {
@@ -452,12 +608,15 @@ function card(i) {
   return `<li class="it ${tp}${i.done ? ' done' : ''}" style="${tcol(tp)}"><div class="time">${i.start ? esc(t12(i.start)) : ''}${i.end ? `<small>to ${esc(t12(i.end))}</small>` : ''}</div><div class="dot">${svg(tp)}</div><button class="card" data-id="${esc(i.id)}"><span class="tlabel">${esc(ty(tp).label)}</span><h3>${esc(i.title)}</h3>${map}${i.notes ? `<p>${esc(i.notes)}</p>` : ''}${meta ? `<div class="tags">${meta}</div>` : ''}</button></li>`;
 }
 
-$('#topMap').onclick = () => {
-  if (view === 'map') { view = lastListView || 'all'; }
-  else { lastListView = view; if (view && view !== 'all' && view !== 'ideas' && view !== 'map') mapDay = view; view = 'map'; }
-  render(); window.scrollTo({ top: 0 });
-};
 let lastListView = null;
+$('#vsw').addEventListener('click', e => {
+  const b = e.target.closest('[data-vw]'); if (!b) return;
+  const to = b.dataset.vw, isList = view !== 'map' && view !== 'cal';
+  if (isList) lastListView = view;
+  if (to === 'list') view = isList ? view : (lastListView || 'all');
+  else { if (to === 'map' && isList && view && view !== 'all' && view !== 'ideas') mapDay = view; view = to; }
+  render(); window.scrollTo({ top: 0 });
+});
 
 // ── Sheets ─────────────────────────────────────────────────────────
 function openSheet(id) { $(id).classList.add('open'); setTimeout(() => $(id).querySelector('input:not([type=radio]):not(:disabled),select:not(:disabled)')?.focus(), 60); }
