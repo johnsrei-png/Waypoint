@@ -116,7 +116,9 @@
 <div class="scrim" id="acctScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="acctH">
   <h2 id="acctH">Your account</h2>
   <form class="f" id="acctForm">
-    <p class="tag" style="margin:0">Signed in as <b id="acctEmail"></b></p>
+    <div class="avedit"><span class="av xl" id="acctAv" aria-hidden="true"></span>
+      <div><p class="tag" style="margin:0 0 8px">Signed in as <b id="acctEmail"></b></p>
+      <div class="ph-btns"><label class="ghost btnlink" style="cursor:pointer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/></svg><span id="avPickTxt">Add a photo</span><input type="file" id="avIn" accept="image/*" hidden></label><button type="button" class="ghost" id="avRm" hidden>Remove</button></div></div></div>
     <div class="row"><label>First name<input name="first" required autocomplete="given-name" maxlength="40"></label><label>Last name<input name="last" autocomplete="family-name" maxlength="40"></label></div>
     <label>New password <span class="opt">(leave blank to keep)</span><input type="password" name="password" minlength="6" autocomplete="new-password"></label>
     <div class="acts"><button class="primary" type="submit">Save</button><button class="ghost" type="button" data-close>Close</button></div>

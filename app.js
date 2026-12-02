@@ -113,7 +113,7 @@ async function load() {
     sb.from('trips').select('*'),
     sb.from('items').select('*'),
     sb.from('trip_members').select('*'),
-    sb.from('profiles').select('id,full_name,email')
+    sb.from('profiles').select('*')
   ]);
   const err = t.error || i.error || m.error || p.error;
   if (err) { sync.textContent = 'Couldn’t load trips: ' + err.message; if (!loaded) { $('#fab').hidden = true; app.innerHTML = '<p class="status">Couldn’t load your trips. Pull to refresh or try again shortly.</p>'; } return; }
@@ -198,7 +198,11 @@ function showProfileSetup() {
     me.name = full_name; setAcct(); await load(); subscribe();
   };
 }
-function setAcct() { const a = $('#acct'); a.hidden = false; a.textContent = initials(me.name || me.email); a.style.setProperty('--h', hue(me.email)); }
+function setAcct() {
+  const a = $('#acct'), u = avatarUrl(me.avatar);
+  a.hidden = false; a.textContent = u ? '' : initials(me.name || me.email); a.style.setProperty('--h', hue(me.email));
+  a.style.backgroundImage = u ? `url("${u}")` : ''; a.classList.toggle('img', !!u);
+}
 
 async function handleSession(session) {
   if (!session) {
@@ -209,7 +213,8 @@ async function handleSession(session) {
   if (me && me.id === session.user.id) return;
   me = { id: session.user.id, email: (session.user.email || '').toLowerCase(), name: '' };
   app.innerHTML = '<p class="status">Loading your trips…</p>';
-  const { data: prof } = await sb.from('profiles').select('full_name').eq('id', me.id).maybeSingle();
+  const { data: prof } = await sb.from('profiles').select('*').eq('id', me.id).maybeSingle();
+  me.avatar = prof?.avatar_path || '';
   if (!prof?.full_name) {
     const metaName = session.user.user_metadata?.full_name;
     if (metaName) { await sb.from('profiles').upsert({ id: me.id, full_name: metaName, email: me.email }); me.name = metaName; }
@@ -223,6 +228,7 @@ sb.auth.onAuthStateChange((_event, session) => setTimeout(() => handleSession(se
 
 // ── Account sheet ──────────────────────────────────────────────────
 $('#acct').onclick = () => {
+  showAcctAvatar();
   const f = $('#acctForm'), [first, ...rest] = (me?.name || '').split(' ');
   f.first.value = first || ''; f.last.value = rest.join(' '); f.password.value = '';
   $('#acctEmail').textContent = me?.email || '';
@@ -1151,7 +1157,49 @@ $('#tripSel').onchange = e => { curId = e.target.value; view = null; render(); }
 // ── Passengers (trip owner invites; everyone sees the list) ────────
 const initials = n => (n || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
 const hue = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
-const avatar = (name, key, cls = '') => `<span class="av${cls}" style="--h:${hue(key)}" aria-hidden="true">${esc(initials(name))}</span>`;
+// Profile pictures (public bucket "avatars": <user id>/<random>.jpg); initials when there's none
+const avatarUrl = p => p && /^[0-9a-f-]{36}\/[\w.-]+$/i.test(p) ? sb.storage.from('avatars').getPublicUrl(p).data.publicUrl : '';
+const avatarOf = key => { const k = String(key || '').toLowerCase(); if (me && k === me.email) return me.avatar; return profByEmail(k)?.avatar_path || profById(key)?.avatar_path || ''; };
+const avatar = (name, key, cls = '') => { const u = avatarUrl(avatarOf(key));
+  return `<span class="av${cls}${u ? ' img' : ''}" style="--h:${hue(key)}${u ? `;background-image:url(&quot;${esc(u)}&quot;)` : ''}" aria-hidden="true">${u ? '' : esc(initials(name))}</span>`; };
+function squareImage(file, size = 400) {        // centre-crop to a square, then shrink
+  return new Promise((ok, no) => {
+    const img = new Image(), u = URL.createObjectURL(file);
+    img.onload = () => { const m = Math.min(img.width, img.height), c = document.createElement('canvas'); c.width = c.height = Math.min(size, m);
+      c.getContext('2d').drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+      c.toBlob(b => b ? ok(b) : no(new Error('Could not read that image')), 'image/jpeg', .86); };
+    img.onerror = () => { URL.revokeObjectURL(u); no(new Error('That file isn’t an image this browser can read')); };
+    img.src = u;
+  });
+}
+function showAcctAvatar() {
+  const el = $('#acctAv'), u = avatarUrl(me?.avatar);
+  el.style.setProperty('--h', hue(me?.email || '')); el.style.backgroundImage = u ? `url("${u}")` : ''; el.classList.toggle('img', !!u);
+  el.textContent = u ? '' : initials(me?.name || me?.email); $('#avRm').hidden = !u; $('#avPickTxt').textContent = u ? 'Change photo' : 'Add a photo';
+}
+$('#avIn').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  if (!/^image\//.test(f.type)) return toast('Choose an image file');
+  try {
+    toast('Uploading…');
+    const blob = await squareImage(f), path = `${me.id}/${Date.now().toString(36)}.jpg`, old = me.avatar;
+    const up = await sb.storage.from('avatars').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' });
+    if (up.error) throw up.error;
+    const { error } = await sb.from('profiles').update({ avatar_path: path }).eq('id', me.id);
+    if (error) throw error;
+    if (old) sb.storage.from('avatars').remove([old]);
+    me.avatar = path; const p = profById(me.id); if (p) p.avatar_path = path;
+    showAcctAvatar(); setAcct(); render(); toast('Profile picture updated');
+  } catch (err) { fail(err); }
+};
+$('#avRm').onclick = async () => {
+  const old = me.avatar; if (!old) return;
+  const { error } = await sb.from('profiles').update({ avatar_path: null }).eq('id', me.id);
+  if (error) return fail(error);
+  sb.storage.from('avatars').remove([old]);
+  me.avatar = ''; const p = profById(me.id); if (p) p.avatar_path = null;
+  showAcctAvatar(); setAcct(); render(); toast('Profile picture removed');
+};
 const profById = id => profiles.find(p => p.id === id);
 const profByEmail = e => profiles.find(p => (p.email || '').toLowerCase() === e);
 function passengers(t) {
