@@ -36,6 +36,25 @@
   <div class="plist2" id="plansList"></div>
 </div></div>
 
+<div class="ovl" id="bookOv" hidden role="dialog" aria-modal="true" aria-labelledby="bookOvH"><div class="ovin bkov">
+  <div class="ovhead"><div><h2 id="bookOvH">Bookings</h2><p id="bookSub" class="dtitle"></p></div><div class="acts" style="margin:0"><button class="primary" type="button" id="bookAdd" hidden>+ Add<span class="lbl"> booking</span></button><button class="ghost" type="button" data-closebk>Close</button></div></div>
+  <div class="bkbody" id="bookBody"></div>
+</div></div>
+
+<div class="scrim" id="bookScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="bookH">
+  <h2 id="bookH">Add a booking</h2>
+  <form class="f" id="bookForm">
+    <div class="row"><label>Type<select name="kind"></select></label><label>For which plan?<select name="item"></select></label></div>
+    <label>Name<input name="title" required maxlength="120" placeholder="e.g. Tower of London tickets"></label>
+    <div class="row"><label>Day<select name="day"></select></label><label>Time<input type="time" name="time"></label></div>
+    <label>Confirmation #<input name="conf" maxlength="80"></label>
+    <label>Notes<textarea name="notes" maxlength="2000" placeholder="Seats, who it’s under, what to bring…"></textarea></label>
+    <div class="bkfilesbox"><b>Tickets &amp; QR codes</b><div id="bkFileList"></div>
+      <label class="ghost btnlink" style="justify-self:start;cursor:pointer"><svg viewBox="0 0 24 24" aria-hidden="true" style="width:18px;height:18px"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>&nbsp;Add photo, screenshot or PDF<input type="file" id="bkFileIn" accept="image/*,application/pdf" multiple hidden></label></div>
+    <div class="acts"><button class="primary" type="submit">Save</button><button class="ghost" type="button" data-close>Cancel</button><button class="danger" type="button" id="delBook" hidden>Delete</button></div>
+  </form>
+</div></div>
+
 <div class="scrim" id="itemScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="itemH">
   <h2 id="itemH">Add to itinerary</h2>
   <form class="f" id="itemForm">

@@ -77,7 +77,7 @@ if (!window.supabase) {
 const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
 // ── State ──────────────────────────────────────────────────────────
-let me = null, trips = [], items = [], members = [], profiles = [], loaded = false;
+let me = null, trips = [], items = [], members = [], profiles = [], bookings = [], loaded = false;
 let curId = null, view = null, editing = null, undoFn = null, channel = null;
 try { curId = localStorage.getItem('wp.trip'); } catch (e) {}
 
@@ -118,6 +118,8 @@ async function load() {
   const err = t.error || i.error || m.error || p.error;
   if (err) { sync.textContent = 'Couldn’t load trips: ' + err.message; if (!loaded) { $('#fab').hidden = true; app.innerHTML = '<p class="status">Couldn’t load your trips. Pull to refresh or try again shortly.</p>'; } return; }
   trips = t.data.map(tripRow); items = i.data.map(itemRow); members = m.data; profiles = p.data;
+  const bk = await sb.from('bookings').select('*');
+  bookings = bk.error ? [] : bk.data.map(bookRow); bookingsReady = !bk.error;
   loaded = true; render();
   if ($('#paxScrim').classList.contains('open') && editing?.id && !$('#shareBox').contains(document.activeElement) && !$('#inviteBox')) renderShare(trips.find(x => x.id === editing.id));
 }
@@ -126,7 +128,7 @@ let reloadT; const reload = () => { clearTimeout(reloadT); reloadT = setTimeout(
 function subscribe() {
   if (channel) sb.removeChannel(channel);
   channel = sb.channel('waypoint-sync');
-  for (const table of ['trips','items','trip_members','profiles'])
+  for (const table of ['trips','items','trip_members','profiles','bookings'])
     channel.on('postgres_changes', { event:'*', schema:'public', table }, reload);
   channel.subscribe(status => {
     sync.textContent = status === 'SUBSCRIBED' ? 'Synced across your devices' : status === 'CLOSED' ? '' : 'Reconnecting…';
@@ -263,7 +265,7 @@ function render() {
   const shared = members.filter(m => m.trip_id === t.id).length;
   const role = isOwner(t) ? '' : `<span class="badge">${w ? 'Passenger · can edit' : 'Passenger · view only'}</span>`;
   const stat = (big, small, cls='') => `<div class="stat${cls}"><b>${esc(big)}</b><span>${esc(small)}</span></div>`;
-  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
+  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
   const nDay = d => its.filter(i => i.day === d).length;
 
   // ── Day navigation: chips on phones, sidebar on wide screens ──
@@ -296,7 +298,7 @@ function render() {
     <div class="in layout${view === 'cal' ? ' wide' : ''}"><aside class="side" aria-label="Days">${side}</aside><div class="mainc">${body}</div></div>`;
 
   app.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; render(); window.scrollTo({top: Math.min(window.scrollY, app.querySelector('.layout').offsetTop - 70)}); });
-  app.querySelectorAll('.card').forEach(b => b.onclick = e => { if (e.target.closest('a')) return; openItem(items.find(i => i.id === b.dataset.id)); });
+  app.querySelectorAll('.card').forEach(b => b.onclick = e => { if (e.target.closest('a')) return; const tk = e.target.closest('[data-book]'); if (tk) return openBookings(tk.dataset.book); openItem(items.find(i => i.id === b.dataset.id)); });
   app.querySelectorAll('[data-title]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); openTitle(b.dataset.title); });
   app.querySelectorAll('details.dtile').forEach(dt => dt.addEventListener('toggle', () => { const o = getOpen(t.id, days, td); dt.open ? o.add(dt.dataset.day) : o.delete(dt.dataset.day); saveOpen(t.id, o); }));
   app.querySelectorAll('[data-mapday]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); mapDay = b.dataset.mapday; view = 'map'; render(); window.scrollTo({ top: 0 }); });
@@ -308,6 +310,8 @@ function render() {
   app.querySelectorAll('[data-add]').forEach(b => b.onclick = e => { e.preventDefault(); openItem(null, b.dataset.add); });
   const et = $('#editTrip'); if (et) et.onclick = () => openTrip(t);
   const sp = $('#statPlans'); if (sp) sp.onclick = openPlans;
+  const sb2 = $('#statBook'); if (sb2) sb2.onclick = () => openBookings();
+  if (!$('#bookOv').hidden) renderBookings();
   if (!$('#plansOv').hidden) renderPlans();
   const pb = $('#paxBtn'); if (pb) pb.onclick = () => openPax(t);
   app.querySelectorAll('.paxp').forEach(x => x.onclick = () => openPax(t));
@@ -626,7 +630,8 @@ function card(i) {
   const tp = tkey(i.type), t = cur();
   const map = i.place ? `<a class="maplink" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.place)}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/></svg>${esc(i.place)}</a>` : '';
   const link = /^https?:\/\//.test(i.link || '') ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Website</a>` : '';
-  const meta = [i.conf ? `<span class="tag">Conf. <b>${esc(i.conf)}</b></span>` : '', parseFloat(i.cost) ? `<span class="tag">${esc(money(parseFloat(i.cost), t?.cur))}</span>` : '', link].filter(Boolean).join('');
+  const bks = bookings.filter(b => b.item === i.id);
+  const meta = [bks.length ? `<span class="tktag" data-book="${esc(bks[0].id)}" role="link"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.ticket}</svg>${bks.length > 1 ? bks.length + ' tickets' : 'Tickets'}</span>` : '', i.conf ? `<span class="tag">Conf. <b>${esc(i.conf)}</b></span>` : '', parseFloat(i.cost) ? `<span class="tag">${esc(money(parseFloat(i.cost), t?.cur))}</span>` : '', link].filter(Boolean).join('');
   const pu = photoUrl(i.photo);
   return `<li class="it ${tp}${i.done ? ' done' : ''}" style="${tcol(tp)}"><div class="time">${i.start ? esc(t12(i.start)) : ''}${i.end ? `<small>to ${esc(t12(i.end))}</small>` : ''}</div><div class="dot">${svg(tp)}</div><button class="card${pu ? ' hasphoto' : ''}" data-id="${esc(i.id)}"${pu ? ` style="--img:url(&quot;${esc(pu)}&quot;)"` : ''}><span class="tlabel">${esc(ty(tp).label)}${i.done ? ' · Done' : ''}</span><h3>${esc(i.title)}</h3>${map}${i.notes ? `<p>${esc(i.notes)}</p>` : ''}${meta ? `<div class="tags">${meta}</div>` : ''}</button></li>`;
 }
@@ -646,7 +651,7 @@ function openSheet(id) { $(id).classList.add('open'); setTimeout(() => $(id).que
 function closeSheets() { document.querySelectorAll('.scrim').forEach(s => s.classList.remove('open')); }
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = closeSheets);
 document.querySelectorAll('.scrim').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
-document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#plansOv').hidden) closePlans(); });
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#bookOv').hidden) closeBookings(); else if (!$('#plansOv').hidden) closePlans(); });
 
 // ── Photos (Supabase Storage bucket "photos": <trip id>/<plan id>-<random>.jpg) ──
 const photoUrl = p => p && /^[0-9a-f-]{36}\/[\w.-]+$/i.test(p) ? sb.storage.from('photos').getPublicUrl(p).data.publicUrl : '';
@@ -701,6 +706,136 @@ async function toggleDone(it) {
   const { error } = await sb.from('items').update({ done: it.done }).eq('id', it.id);
   if (error) { it.done = was; render(); return fail(error); }
 }
+
+
+// ── Bookings & tickets (private bucket "tickets": <trip id>/<booking id>/<file>) ──
+let bookingsReady = false, bookView = null, bookEditing = null, bookFiles = [], bookNew = [];
+const KINDS = { flight:['Flight','plane'], train:['Train','train'], stay:['Stay','bed'], food:['Restaurant','food'], ticket:['Tickets & entry','ticket'], other:['Other','note'] };
+const bookRow = r => ({ id:r.id, trip:r.trip_id, item:r.item_id || '', kind:KINDS[r.kind] ? r.kind : 'other', title:r.title, day:r.day || '', time:r.time || '', conf:r.conf || '', notes:r.notes || '', files:Array.isArray(r.files) ? r.files : [] });
+const signed = {};
+async function signUrls(paths) {
+  const need = paths.filter(p => !signed[p] || signed[p].exp < Date.now() + 60e3);
+  if (need.length) {
+    const { data } = await sb.storage.from('tickets').createSignedUrls(need, 3600);
+    for (const d of data || []) if (d.signedUrl) signed[d.path] = { url: d.signedUrl, exp: Date.now() + 3500e3 };
+  }
+  return Object.fromEntries(paths.map(p => [p, signed[p]?.url || '']));
+}
+function openBookings(id) { bookView = id || null; $('#bookOv').hidden = false; document.body.classList.add('ovopen'); renderBookings(); }
+function closeBookings() { $('#bookOv').hidden = true; bookView = null; if ($('#plansOv').hidden) document.body.classList.remove('ovopen'); }
+$('#bookOv').addEventListener('click', e => { if (e.target.id === 'bookOv' || e.target.closest('[data-closebk]')) closeBookings(); });
+const whenTxt = b => b.day ? fmt(b.day, {weekday:'short', month:'short', day:'numeric'}) + (b.time ? ' · ' + t12(b.time) : '') : 'No date';
+async function renderBookings() {
+  const t = cur(); if (!t) return closeBookings();
+  const w = canEdit(t), box = $('#bookBody'), list = bookings.filter(b => b.trip === t.id).sort((a, b) => (a.day || '9').localeCompare(b.day || '9') || (a.time || '99').localeCompare(b.time || '99'));
+  $('#bookAdd').hidden = !w || !bookingsReady;
+  if (!bookingsReady) { $('#bookSub').textContent = ''; box.innerHTML = `<div class="empty"><strong>One setup step left</strong>Run <code>supabase/06-bookings.sql</code> in Supabase’s SQL Editor, then reload.</div>`; return; }
+  const b = bookView && list.find(x => x.id === bookView);
+  if (b) {                                         // ── one booking, ready to show at the door
+    $('#bookSub').textContent = KINDS[b.kind][0];
+    const plan = items.find(i => i.id === b.item);
+    box.innerHTML = `<div class="bkview"><button class="link" id="bkBack">← All bookings</button>
+      <h3 class="bkt">${esc(b.title)}</h3><p class="bkw">${esc(whenTxt(b))}${plan ? ` · for <button class="link" id="bkPlan">${esc(plan.title)}</button>` : ''}</p>
+      ${b.conf ? `<div class="bkconf"><span>Confirmation</span><b>${esc(b.conf)}</b><button class="ghost sm" id="bkCopy">Copy</button></div>` : ''}
+      ${b.notes ? `<p class="bknotes">${esc(b.notes)}</p>` : ''}
+      <div class="bkfiles" id="bkFiles">${b.files.length ? b.files.map(f => `<div class="bkfile" data-path="${esc(f.path)}">${/pdf/i.test(f.type) ? `<div class="bkpdf"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.note}</svg><span>${esc(f.name || 'Ticket.pdf')}</span><a class="primary btnlink" target="_blank" rel="noopener" data-open="${esc(f.path)}">Open PDF</a></div>` : `<img alt="${esc(f.name || 'Ticket')}" data-img="${esc(f.path)}">`}</div>`).join('') : `<p class="status">No ticket files yet.${w ? ' Tap Edit to add a photo, screenshot or PDF.' : ''}</p>`}</div>
+      <p class="tag" style="white-space:normal">Tip: turn your screen brightness up before scanning a QR code. Ticket links need a connection, so screenshot the important ones before you go.</p>
+      ${w ? `<div class="acts"><button class="ghost" id="bkEdit">Edit booking</button></div>` : ''}</div>`;
+    $('#bkBack').onclick = () => { bookView = null; renderBookings(); };
+    const cp = $('#bkCopy'); if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(b.conf); toast('Copied ' + b.conf); } catch (e) { toast(b.conf); } };
+    const pl = $('#bkPlan'); if (pl) pl.onclick = () => openItem(plan);
+    const ed = $('#bkEdit'); if (ed) ed.onclick = () => openBookForm(b);
+    const urls = await signUrls(b.files.map(f => f.path));
+    box.querySelectorAll('[data-img]').forEach(img => { img.src = urls[img.dataset.img]; img.onclick = () => img.classList.toggle('zoom'); });
+    box.querySelectorAll('[data-open]').forEach(a => a.href = urls[a.dataset.open]);
+    return;
+  }
+  bookView = null;
+  const fromPlans = items.filter(i => i.trip === t.id && i.conf && !bookings.some(x => x.item === i.id));
+  const nb = new Set(fromPlans.map(i => i.conf)).size;
+  $('#bookSub').textContent = `${t.name} · ${list.length} booking${list.length == 1 ? '' : 's'} · tap one to show its tickets`;
+  box.innerHTML = (list.length ? `<div class="bkgrid">${list.map(b => `<button class="bkcard" data-bk="${esc(b.id)}" style="${tcol(b.kind === 'ticket' ? 'activity' : b.kind === 'other' ? 'note' : b.kind === 'train' ? 'transit' : b.kind)}">
+      <span class="bki"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[KINDS[b.kind][1]]}</svg></span>
+      <span class="bkx"><strong>${esc(b.title)}</strong><em>${esc(whenTxt(b))}</em>${b.conf ? `<em>Conf. <b>${esc(b.conf)}</b></em>` : ''}</span>
+      <span class="bkthumbs">${b.files.slice(0, 3).map(f => /pdf/i.test(f.type) ? '<span class="th pdf">PDF</span>' : `<span class="th" data-th="${esc(f.path)}"></span>`).join('')}${b.files.length ? '' : '<span class="nofile">No ticket yet</span>'}</span></button>`).join('')}</div>`
+    : `<div class="empty"><strong>No bookings yet</strong>Add flights, hotels, restaurant reservations and attraction tickets, with photos, screenshots or PDFs of the tickets and QR codes.</div>`)
+    + (w && fromPlans.length ? `<div class="bkimport"><span>${fromPlans.length} plan${fromPlans.length == 1 ? ' has a' : 's have'} confirmation number${fromPlans.length == 1 ? '' : 's'} but no booking yet: ${fromPlans.slice(0, 4).map(i => esc(i.title)).join(', ')}${fromPlans.length > 4 ? '…' : ''}</span><button class="ghost" id="bkImport">Create ${nb} booking${nb == 1 ? '' : 's'}</button></div>` : '');
+  box.querySelectorAll('[data-bk]').forEach(c => c.onclick = () => { bookView = c.dataset.bk; renderBookings(); });
+  const im = $('#bkImport'); if (im) im.onclick = async () => {
+    im.disabled = true;
+    // one booking per confirmation number (e.g. four Delta legs share one)
+    const groups = {}; for (const i of fromPlans) (groups[i.conf] = groups[i.conf] || []).push(i);
+    const rows = Object.values(groups).map(g => { const i = g[0], flight = g.every(x => x.type === 'flight');
+      return { trip_id: t.id, item_id: g.length === 1 ? i.id : null, kind: flight ? 'flight' : i.type === 'food' ? 'food' : i.type === 'stay' ? 'stay' : i.type === 'transit' ? 'train' : 'ticket',
+        title: flight && g.length > 1 ? `Flights (${g.length} legs)` : i.title, day: i.day || null, time: i.start || null, conf: i.conf,
+        notes: flight && g.length > 1 ? g.map(x => `${x.title} — ${x.day ? fmt(x.day, {month:'short', day:'numeric'}) : ''} ${t12(x.start)}`).join('\n') : null, files: [] }; });
+    const { error } = await sb.from('bookings').insert(rows);
+    if (error) return fail(error);
+    toast(`Created ${rows.length} booking${rows.length == 1 ? '' : 's'}`); reload();
+  };
+  const ths = [...box.querySelectorAll('[data-th]')];
+  if (ths.length) { const urls = await signUrls(ths.map(x => x.dataset.th)); ths.forEach(x => x.style.backgroundImage = `url("${urls[x.dataset.th]}")`); }
+}
+$('#bookAdd').onclick = () => openBookForm(null);
+
+function openBookForm(b) {
+  const t = cur(), f = $('#bookForm'); bookEditing = b; bookFiles = b ? [...b.files] : []; bookNew = [];
+  $('#bookH').textContent = b ? 'Edit booking' : 'Add a booking';
+  f.kind.innerHTML = Object.entries(KINDS).map(([k, [l]]) => `<option value="${k}">${l}</option>`).join('');
+  f.day.innerHTML = '<option value="">No date</option>' + daysOf(t).map(d => `<option value="${d}">${fmt(d, {weekday:'short', month:'short', day:'numeric'})}</option>`).join('');
+  f.item.innerHTML = '<option value="">Not linked to a plan</option>' + items.filter(i => i.trip === t.id).sort((a, x) => (a.day || '9').localeCompare(x.day || '9') || byPos(a, x)).map(i => `<option value="${esc(i.id)}">${i.day ? fmt(i.day, {month:'short', day:'numeric'}) + ' · ' : ''}${esc(i.title)}</option>`).join('');
+  f.kind.value = b?.kind || 'ticket'; f.title.value = b?.title || ''; f.day.value = b?.day || ''; f.time.value = b?.time || ''; f.conf.value = b?.conf || ''; f.notes.value = b?.notes || ''; f.item.value = b?.item || '';
+  $('#delBook').hidden = !b; renderBookFiles(); openSheet('#bookScrim');
+}
+$('#bookForm').item.onchange = e => {           // linking a plan fills in blanks from it
+  const i = items.find(x => x.id === e.target.value), f = $('#bookForm'); if (!i) return;
+  if (!f.title.value) f.title.value = i.title; if (!f.day.value) f.day.value = i.day || ''; if (!f.time.value) f.time.value = i.start || ''; if (!f.conf.value) f.conf.value = i.conf || '';
+};
+function renderBookFiles() {
+  $('#bkFileList').innerHTML = [...bookFiles.map((f, k) => `<div class="bfile"><span>${/pdf/i.test(f.type) ? 'PDF' : 'Image'} · ${esc(f.name || 'file')}</span><button type="button" class="ghost sm" data-rmf="${k}">Remove</button></div>`),
+    ...bookNew.map((f, k) => `<div class="bfile new"><span>${/pdf/i.test(f.type) ? 'PDF' : 'Image'} · ${esc(f.name)} <em>(uploads when you save)</em></span><button type="button" class="ghost sm" data-rmn="${k}">Remove</button></div>`)].join('') || '<p class="tag" style="margin:0">No files yet.</p>';
+  $('#bkFileList').querySelectorAll('[data-rmf]').forEach(x => x.onclick = () => { bookFiles.splice(+x.dataset.rmf, 1); renderBookFiles(); });
+  $('#bkFileList').querySelectorAll('[data-rmn]').forEach(x => x.onclick = () => { bookNew.splice(+x.dataset.rmn, 1); renderBookFiles(); });
+}
+$('#bkFileIn').onchange = e => {
+  for (const f of e.target.files) { if (!/^image\/|pdf$/i.test(f.type)) { toast(f.name + ' isn’t an image or PDF'); continue; } if (f.size > 20e6) { toast(f.name + ' is over 20 MB'); continue; } bookNew.push(f); }
+  e.target.value = ''; renderBookFiles();
+};
+$('#bookForm').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, t = cur(), was = bookEditing;
+  const row = { trip_id: t.id, kind: f.kind.value, title: f.title.value.trim(), day: f.day.value || null, time: f.time.value || null, conf: f.conf.value.trim() || null, notes: f.notes.value.trim() || null, item_id: f.item.value || null };
+  if (!row.title) return;
+  const btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = bookNew.length ? 'Uploading…' : 'Saving…';
+  try {
+    let id = was?.id;
+    if (!id) { const r = await sb.from('bookings').insert({ ...row, files: [] }).select('id').single(); if (r.error) throw r.error; id = r.data.id; }
+    const files = [...bookFiles];
+    for (const file of bookNew) {
+      const pdf = /pdf$/i.test(file.type), blob = pdf ? file : (file.size > 1.5e6 ? await shrinkImage(file, 2200) : file);
+      const ext = pdf ? 'pdf' : blob.type === 'image/jpeg' ? 'jpg' : (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const path = `${t.id}/${id}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.${ext}`;
+      const up = await sb.storage.from('tickets').upload(path, blob, { contentType: pdf ? 'application/pdf' : blob.type || 'image/jpeg' });
+      if (up.error) throw up.error;
+      files.push({ path, name: file.name.slice(0, 80), type: pdf ? 'application/pdf' : 'image' });
+    }
+    const gone = (was?.files || []).filter(x => !files.some(y => y.path === x.path)).map(x => x.path);
+    const { error } = await sb.from('bookings').update({ ...row, files }).eq('id', id);
+    if (error) throw error;
+    if (gone.length) sb.storage.from('tickets').remove(gone);
+    closeSheets(); toast(was ? 'Booking saved' : 'Booking added'); bookView = id; reload();
+    if ($('#bookOv').hidden) openBookings(id);
+  } catch (err) { fail(err); } finally { btn.disabled = false; btn.textContent = 'Save'; }
+};
+$('#delBook').onclick = async () => {
+  const b = bookEditing, btn = $('#delBook'); if (!b) return;
+  if (btn.dataset.sure !== '1') { btn.dataset.sure = '1'; btn.textContent = 'Tap again to delete'; setTimeout(() => { btn.dataset.sure = ''; btn.textContent = 'Delete'; }, 4000); return; }
+  btn.dataset.sure = ''; btn.textContent = 'Delete'; closeSheets();
+  const { error } = await sb.from('bookings').delete().eq('id', b.id);
+  if (error) return fail(error);
+  if (b.files.length) sb.storage.from('tickets').remove(b.files.map(x => x.path));
+  bookView = null; toast('Booking deleted'); reload();
+};
 
 // ── All plans: one compact, clickable list that fits the screen ────
 function openPlans() { $('#plansOv').hidden = false; document.body.classList.add('ovopen'); renderPlans(); $('#plansOv').querySelector('[data-closeov]').focus(); }
