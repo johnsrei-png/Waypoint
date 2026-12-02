@@ -249,7 +249,7 @@ let me = null, trips = [], items = [], members = [], profiles = [], bookings = [
 let curId = null, view = null, editing = null, undoFn = null, channel = null;
 try { curId = localStorage.getItem('wp.trip'); } catch (e) {}
 
-const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{}, styles:r.type_styles||{}, lodging:Array.isArray(r.lodging) ? r.lodging : null });
+const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{}, styles:r.type_styles||{}, lodging:Array.isArray(r.lodging) ? r.lodging : null, archived:r.archived_at || null });
 const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at, pos:r.pos, lat:r.lat ?? null, lng:r.lng ?? null, photo:r.photo_path || '' });
 const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done, pos:i.pos ?? null, lat:i.lat ?? null, lng:i.lng ?? null, photo_path:i.photo || null });
 
@@ -402,7 +402,7 @@ async function handleSession(session) {
   app.innerHTML = '<p class="status">Loading your trips…</p>';
   const { data: prof, error: pErr } = await sb.from('profiles').select('*').eq('id', me.id).maybeSingle();
   if (pErr && isNetErr(pErr)) { const c = readCache(); me.name = c?.me?.name || me.email; me.avatar = c?.me?.avatar || ''; setAcct(); await load(); subscribe(); return; }
-  me.avatar = prof?.avatar_path || '';
+  me.avatar = prof?.avatar_path || ''; me.visited = Array.isArray(prof?.visited) ? prof.visited : [];
   if (!prof?.full_name) {
     const metaName = session.user.user_metadata?.full_name;
     if (metaName) { await sb.from('profiles').upsert({ id: me.id, full_name: metaName, email: me.email }); me.name = metaName; }
@@ -446,10 +446,16 @@ function render() {
     $('#firstTrip').onclick = () => openTrip();
     return;
   }
-  if (!cur()) curId = [...trips].sort((a,b) => (a.start||'').localeCompare(b.start||''))[0].id;
+  const active = trips.filter(x => !x.archived);
+  if (!cur() || (cur().archived && !openArchived && active.length)) {
+    const td0 = today(), pick = [...active].sort((a, b) => (a.end < td0) - (b.end < td0) || (a.start || '').localeCompare(b.start || ''))[0] || [...trips].sort((a, b) => (b.start || '').localeCompare(a.start || ''))[0];
+    curId = pick.id; view = null;
+  }
   try { localStorage.setItem('wp.trip', curId); } catch (e) {}
   const t = cur(), w = canEdit(t), days = daysOf(t), its = items.filter(i => i.trip === curId), td = today();
-  $('#tripSel').innerHTML = trips.map(x => `<option value="${esc(x.id)}"${x.id === curId ? ' selected' : ''}>${esc(x.name)}</option>`).join('') + '<option value="__new">+ New trip…</option>';
+  { const act = trips.filter(x => !x.archived).sort((a, b) => (a.start || '').localeCompare(b.start || '')), arc = trips.filter(x => x.archived).sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+    const opt = x => `<option value="${esc(x.id)}"${x.id === curId ? ' selected' : ''}>${esc(x.name)}</option>`;
+    $('#tripSel').innerHTML = act.map(opt).join('') + (arc.length ? `<optgroup label="Archived">${arc.map(opt).join('')}</optgroup>` : '') + '<option disabled>──────────</option><option value="__travels">My travels (globe)…</option><option value="__new">+ New trip…</option>'; }
   if (!view || (view !== 'all' && view !== 'ideas' && view !== 'map' && view !== 'cal' && view !== 'today' && !days.includes(view))) view = days.includes(td) ? 'today' : 'all';
   $('#fab').hidden = !w;
   document.body.classList.toggle('calmode', view === 'cal');
@@ -491,7 +497,8 @@ function render() {
   else body = dayBlock(view, its.filter(i => i.day === view).sort(byPos), td, false, w);
 
   const route = `<svg class="route" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true"><path d="M10 140 C 180 10, 420 10, 590 120" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="2 10" stroke-linecap="round"/><circle cx="10" cy="140" r="6" fill="currentColor"/><circle cx="590" cy="120" r="9" fill="none" stroke="currentColor" stroke-width="3"/></svg>`;
-  app.innerHTML = (focus ? '' : `<section class="hero">${route}<div class="in hero-in">
+  const arcBar = t.archived ? `<div class="arcbar"><span>This trip is archived. It’s hidden from your trip menu but nothing’s been deleted.</span>${w ? '<button class="barbtn" id="unarc">Restore</button>' : ''}<button class="barbtn ghosty" id="arcGlobe">My travels</button></div>` : '';
+  app.innerHTML = arcBar + (focus ? '' : `<section class="hero">${route}<div class="in hero-in">
       <div class="htxt">${t.place ? `<p class="where"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/><circle cx="12" cy="9" r="2.6" fill="var(--hero)"/></svg>${esc(t.place)}</p>` : ''}<h1>${esc(t.name)}</h1>
         <p class="when">${fmt(t.start,{weekday:'short',month:'long',day:'numeric'})} – ${fmt(t.end,{weekday:'short',month:'long',day:'numeric',year:'numeric'})}</p>
         <div class="hacts">${w ? `<button class="hbtn" id="editTrip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Trip settings</button>` : ''}${role}</div>${paxStrip(t)}</div>
@@ -513,6 +520,8 @@ function render() {
   if (ca) ca.onclick = () => { saveOpen(t.id, new Set()); render(); };
   app.querySelectorAll('[data-add]').forEach(b => b.onclick = e => { e.preventDefault(); openItem(null, b.dataset.add); });
   const et = $('#editTrip'); if (et) et.onclick = () => openTrip(t);
+  const ua = $('#unarc'); if (ua) ua.onclick = () => setArchived(t, false);
+  const ag = $('#arcGlobe'); if (ag) ag.onclick = openGlobe;
   const sp = $('#statPlans'); if (sp) sp.onclick = openPlans;
   const sb2 = $('#statBook'); if (sb2) sb2.onclick = () => openBookings();
   const sa = $('#statAlbum'); if (sa) sa.onclick = openAlbum;
@@ -1140,7 +1149,7 @@ function openSheet(id) { $(id).classList.add('open'); setTimeout(() => $(id).que
 function closeSheets() { document.querySelectorAll('.scrim').forEach(s => s.classList.remove('open')); }
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = closeSheets);
 document.querySelectorAll('.scrim').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
-document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#lightbox').hidden) closeLight(); else if (!$('#albumOv').hidden) closeAlbum(); else if (!$('#listsOv').hidden) closeLists(); else if (!$('#bookOv').hidden) closeBookings(); else if (!$('#plansOv').hidden) closePlans(); });
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#lightbox').hidden) closeLight(); else if (!$('#albumOv').hidden) closeAlbum(); else if (!$('#globeOv').hidden) closeGlobe(); else if (!$('#listsOv').hidden) closeLists(); else if (!$('#bookOv').hidden) closeBookings(); else if (!$('#plansOv').hidden) closePlans(); });
 
 // ── Photos (Supabase Storage bucket "photos": <trip id>/<plan id>-<random>.jpg) ──
 const photoUrl = p => p && /^[0-9a-f-]{36}\/[\w.-]+$/i.test(p) ? sb.storage.from('photos').getPublicUrl(p).data.publicUrl : '';
@@ -1469,6 +1478,162 @@ function stopSlides() { clearInterval(slideTimer); slideTimer = null; $('#lbPlay
 $('#lbPlay').onclick = () => { if (slideTimer) return stopSlides(); slideTimer = setInterval(() => stepLight(1), 4000); $('#lbPlay').textContent = 'Pause'; };
 $('#albumSlides').onclick = () => { if (!lightList.length) return; openLight(0); $('#lbPlay').click(); };
 
+
+// ── Archive & My travels (globe) ───────────────────────────────────
+let openArchived = false;
+async function setArchived(t, on) {
+  const { error } = await sb.from('trips').update({ archived_at: on ? new Date().toISOString() : null }).eq('id', t.id);
+  if (error) return fail(error);
+  t.archived = on ? new Date().toISOString() : null; openArchived = !on ? false : openArchived;
+  toast(on ? `“${t.name}” archived · find it in My travels` : `“${t.name}” restored`, on ? () => setArchived(t, false) : null);
+  if (on) { openArchived = false; render(); } else render();
+  reload(); if (!$('#globeOv').hidden) renderGlobeList();
+}
+$('#arcTrip').onclick = () => { const t = editing; if (!t) return; closeSheets(); setArchived(t, !t.archived); };
+$('#acctTravels').onclick = () => { closeSheets(); openGlobe(); };
+
+const GEO_LIBS = ['https://cdn.jsdelivr.net/npm/d3-array@3.2.4/dist/d3-array.min.js', 'https://cdn.jsdelivr.net/npm/d3-geo@3.1.1/dist/d3-geo.min.js', 'https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js'];
+const WORLD = 'https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json';
+let geo = null, gState = { rot: [20, -30], zoom: 1, flat: false, spin: true, hover: null, sel: null }, gRaf = null, tripGeo = {};
+const loadJs = src => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = no; document.head.appendChild(el); });
+async function loadGeo() {
+  if (geo) return geo;
+  for (const u of GEO_LIBS) await loadJs(u);
+  const w = await (await fetch(WORLD)).json();
+  const feats = topojson.feature(w, w.objects.countries).features.filter(f => f.properties.name !== 'Antarctica');
+  geo = { feats, borders: topojson.mesh(w, w.objects.countries, (a, b) => a !== b), grat: d3.geoGraticule10() };
+  return geo;
+}
+// countries a trip touched, from where its plans are (flights aside)
+function tripPlaces(t) {
+  const pts = items.filter(i => i.trip === t.id && i.lat != null && i.type !== 'flight');
+  const sig = pts.length + ':' + pts.slice(0, 5).map(i => i.lat).join();
+  if (tripGeo[t.id]?.sig === sig) return tripGeo[t.id];
+  const seen = new Map();
+  for (const p of pts) { const key = p.lat.toFixed(1) + ',' + p.lng.toFixed(1); if (seen.has(key)) continue;
+    const f = geo.feats.find(f => d3.geoContains(f, [p.lng, p.lat])); seen.set(key, f?.properties.name || null); }
+  const countries = [...new Set([...seen.values()].filter(Boolean))];
+  const c = pts.length ? [median(pts.map(i => i.lng)), median(pts.map(i => i.lat))] : null;
+  return tripGeo[t.id] = { sig, countries, center: c };
+}
+const myVisited = () => new Set([...trips.filter(t => t.end < today() || t.archived).flatMap(t => tripPlaces(t).countries), ...(me.visited || [])]);
+async function openGlobe() {
+  $('#globeOv').hidden = false; document.body.classList.add('ovopen');
+  $('#globeStats').innerHTML = '<span class="status">Loading the globe…</span>';
+  try { await loadGeo(); } catch (e) { $('#globeStats').innerHTML = '<span class="status">The globe needs a connection the first time it opens.</span>'; return; }
+  gState.spin = true; initGlobe(); renderGlobeList();
+}
+function closeGlobe() { $('#globeOv').hidden = true; cancelAnimationFrame(gRaf); gRaf = null; if ($('#plansOv').hidden && $('#bookOv').hidden && $('#albumOv').hidden && $('#listsOv').hidden) document.body.classList.remove('ovopen'); }
+$('#globeOv').addEventListener('click', e => { if (e.target.id === 'globeOv' || e.target.closest('[data-closegl]')) closeGlobe(); });
+function gProj(W, H) {
+  const p = gState.flat ? d3.geoNaturalEarth1() : d3.geoOrthographic().clipAngle(90);
+  if (gState.flat) { p.fitSize([W - 20, H - 20], { type: 'Sphere' }); p.scale(p.scale() * gState.zoom).translate([W / 2 + (gState.pan?.[0] || 0), H / 2 + (gState.pan?.[1] || 0)]); }
+  else p.scale(Math.min(W, H) / 2 * .9 * gState.zoom).translate([W / 2, H / 2]).rotate([gState.rot[0], gState.rot[1]]);
+  return p;
+}
+function drawGlobe() {
+  const cv = $('#globeCv'); if (!cv || !geo) return;
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset.theme !== 'light' || document.documentElement.dataset.theme === 'dark';
+  const p = gProj(W, H), path = d3.geoPath(p, c), vis = myVisited(), up = new Set(trips.filter(t => !(t.end < today() || t.archived)).flatMap(t => tripPlaces(t).countries));
+  c.beginPath(); path({ type: 'Sphere' }); c.fillStyle = dark ? '#0b1d3a' : '#cfe3f7'; c.fill();
+  c.beginPath(); path(geo.grat); c.strokeStyle = dark ? 'rgba(255,255,255,.07)' : 'rgba(0,25,168,.08)'; c.lineWidth = .7; c.stroke();
+  for (const f of geo.feats) {
+    const n = f.properties.name;
+    c.beginPath(); path(f);
+    c.fillStyle = vis.has(n) ? '#dc241f' : up.has(n) ? '#6f86ff' : (dark ? '#2a3240' : '#f5f3ee');
+    if (gState.hover === n) c.fillStyle = vis.has(n) ? '#ef4444' : (dark ? '#3a4558' : '#e7e3d8');
+    c.fill();
+  }
+  c.beginPath(); path(geo.borders); c.strokeStyle = dark ? 'rgba(255,255,255,.25)' : 'rgba(30,40,60,.25)'; c.lineWidth = .6; c.stroke();
+  c.beginPath(); path({ type: 'Sphere' }); c.strokeStyle = dark ? 'rgba(255,255,255,.25)' : 'rgba(0,25,168,.25)'; c.lineWidth = 1.2; c.stroke();
+  // trip pins
+  gPins = [];
+  const centre = p.invert ? p.invert([W / 2, H / 2]) : null;
+  for (const t of trips) {
+    const g = tripPlaces(t); if (!g.center) continue;
+    if (!gState.flat && centre && d3.geoDistance(g.center, centre) > Math.PI / 2 - .05) continue;
+    const [x, y] = p(g.center), past = t.end < today() || t.archived, sel = gState.sel === t.id;
+    c.beginPath(); c.arc(x, y, sel ? 9 : 7, 0, Math.PI * 2); c.fillStyle = past ? '#111827' : '#0019a8'; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#fff'; c.stroke();
+    if (sel || gState.zoom > 1.6) { c.font = '600 13px Jost, system-ui, sans-serif'; c.fillStyle = dark ? '#fff' : '#111827'; c.strokeStyle = dark ? '#0b1d3a' : '#fff'; c.lineWidth = 4; c.strokeText(t.name, x + 12, y + 4); c.fillText(t.name, x + 12, y + 4); }
+    gPins.push({ x, y, t });
+  }
+}
+let gPins = [];
+function initGlobe() {
+  const cv = $('#globeCv'), tip = $('#globeTip');
+  if (!cv.dataset.wired) {
+    cv.dataset.wired = '1';
+    new ResizeObserver(drawGlobe).observe(cv);
+    let down = null, moved = false;
+    const hit = e => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, p = gProj(cv.clientWidth, cv.clientHeight);
+      const pin = gPins.find(q => Math.hypot(q.x - x, q.y - y) < 12); if (pin) return { pin };
+      const ll = p.invert([x, y]); if (!ll || isNaN(ll[0])) return {};
+      if (!gState.flat && d3.geoDistance(ll, p.invert([cv.clientWidth / 2, cv.clientHeight / 2])) > Math.PI / 2) return {};
+      const f = geo.feats.find(f => d3.geoContains(f, ll)); return { country: f?.properties.name, x, y }; };
+    cv.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, rot: [...gState.rot], pan: [...(gState.pan || [0, 0])] }; moved = false; gState.spin = false; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointermove', e => {
+      if (down) { const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.hypot(dx, dy) > 4) moved = true;
+        if (gState.flat) gState.pan = [down.pan[0] + dx, down.pan[1] + dy];
+        else { const k = 70 / (Math.min(cv.clientWidth, cv.clientHeight) / 2 * gState.zoom); gState.rot = [down.rot[0] + dx * k * 2.6, Math.max(-85, Math.min(85, down.rot[1] - dy * k * 2.6))]; }
+        drawGlobe(); return; }
+      const h = hit(e); const name = h.pin ? h.pin.t.name : h.country || null;
+      if (name !== tip.dataset.n) { tip.dataset.n = name || ''; tip.textContent = name ? (h.pin ? `${name} · ${fmt(h.pin.t.start, {month:'short', year:'numeric'})}` : name + (myVisited().has(name) ? ' · visited' : '')) : ''; }
+      tip.hidden = !name; if (name) { tip.style.left = (h.pin ? h.pin.x : h.x) + 'px'; tip.style.top = (h.pin ? h.pin.y : h.y) + 'px'; }
+      const hv = h.pin ? null : h.country || null; if (hv !== gState.hover) { gState.hover = hv; drawGlobe(); }
+      cv.style.cursor = h.pin || h.country ? 'pointer' : 'grab';
+    });
+    cv.addEventListener('pointerup', e => { const was = down; down = null; if (!was || moved) return; const h = hit(e);
+      if (h.pin) { gState.sel = h.pin.t.id; renderGlobeList(); document.querySelector(`[data-gtrip="${h.pin.t.id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); drawGlobe(); }
+      else if (h.country) toggleVisited(h.country); });
+    cv.addEventListener('pointerleave', () => { $('#globeTip').hidden = true; if (gState.hover) { gState.hover = null; drawGlobe(); } });
+    cv.addEventListener('wheel', e => { e.preventDefault(); gState.spin = false; gState.zoom = Math.max(.8, Math.min(8, gState.zoom * (e.deltaY < 0 ? 1.12 : .89))); drawGlobe(); }, { passive: false });
+    $('#gZoomIn').onclick = () => { gState.spin = false; gState.zoom = Math.min(8, gState.zoom * 1.4); drawGlobe(); };
+    $('#gZoomOut').onclick = () => { gState.zoom = Math.max(.8, gState.zoom / 1.4); drawGlobe(); };
+    $('#gFlat').onclick = () => { gState.flat = !gState.flat; gState.pan = [0, 0]; gState.zoom = 1; $('#gFlat').textContent = gState.flat ? 'Globe' : 'Flat map'; drawGlobe(); };
+  }
+  const tick = () => { if ($('#globeOv').hidden) return; if (gState.spin && !gState.flat && !matchMedia('(prefers-reduced-motion: reduce)').matches) { gState.rot[0] += .12; drawGlobe(); } gRaf = requestAnimationFrame(tick); };
+  cancelAnimationFrame(gRaf); drawGlobe(); gRaf = requestAnimationFrame(tick);
+}
+function flyTo(ll) {
+  if (!ll) return; gState.spin = false;
+  if (gState.flat) { gState.pan = [0, 0]; drawGlobe(); return; }
+  const from = [...gState.rot], to = [-ll[0], -ll[1]], z0 = gState.zoom, z1 = Math.max(z0, 2.2), t0 = performance.now();
+  if (to[0] - from[0] > 180) from[0] += 360; if (from[0] - to[0] > 180) from[0] -= 360;
+  const step = now => { const k = Math.min(1, (now - t0) / 900), e = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+    gState.rot = [from[0] + (to[0] - from[0]) * e, from[1] + (to[1] - from[1]) * e]; gState.zoom = z0 + (z1 - z0) * e; drawGlobe(); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+async function toggleVisited(name) {
+  const fromTrips = trips.filter(t => (t.end < today() || t.archived) && tripPlaces(t).countries.includes(name));
+  if (fromTrips.length) return toast(`${name}: visited on ${fromTrips.map(t => t.name).join(', ')}`);
+  const had = (me.visited || []).includes(name), next = had ? me.visited.filter(x => x !== name) : [...(me.visited || []), name];
+  me.visited = next; drawGlobe(); renderGlobeList();
+  const { error } = await sb.from('profiles').update({ visited: next }).eq('id', me.id);
+  if (error) { me.visited = had ? [...next, name] : next.filter(x => x !== name); drawGlobe(); renderGlobeList(); return fail(error); }
+  toast(had ? `Removed ${name}` : `Marked ${name} as visited`, () => toggleVisited(name));
+}
+window.__wpGlobe = { get state() { return gState; }, draw: () => drawGlobe(), proj: (w, h) => gProj(w, h) };   // test hook
+function renderGlobeList() {
+  if (!geo) return;
+  const td = today(), vis = myVisited(), past = trips.filter(t => t.end < td || t.archived).sort((a, b) => b.start.localeCompare(a.start)), upc = trips.filter(t => !(t.end < td || t.archived)).sort((a, b) => a.start.localeCompare(b.start));
+  const daysAway = past.reduce((s, t) => s + daysOf(t).length, 0), pct = Math.round(vis.size / geo.feats.length * 1000) / 10;
+  $('#globeStats').innerHTML = `<div class="gstat"><b>${vis.size}</b><span>countr${vis.size == 1 ? 'y' : 'ies'}</span></div><div class="gstat"><b>${past.length}</b><span>trip${past.length == 1 ? '' : 's'} taken</span></div><div class="gstat"><b>${daysAway}</b><span>days away</span></div><div class="gstat"><b>${pct}%</b><span>of the world</span></div>`;
+  const row = t => { const g = tripPlaces(t), ph = album.filter(p => p.trip_id === t.id).length, n = items.filter(i => i.trip === t.id && i.day).length, w = canEdit(t);
+    return `<div class="gtrip${gState.sel === t.id ? ' sel' : ''}${t.archived ? ' arc' : ''}" data-gtrip="${esc(t.id)}"><button class="gtmain" data-fly="${esc(t.id)}"><b>${esc(t.name)}</b><em>${fmt(t.start, {month:'short', day:'numeric', year:'numeric'})} – ${fmt(t.end, {month:'short', day:'numeric'})}${g.countries.length ? ' · ' + esc(g.countries.join(', ')) : ''}</em><em>${n} plans${ph ? ` · ${ph} photos` : ''}${t.archived ? ' · archived' : ''}</em></button>
+      <div class="gtacts"><button class="ghost sm" data-gopen="${esc(t.id)}">Open</button>${w ? `<button class="ghost sm" data-garc="${esc(t.id)}">${t.archived ? 'Restore' : 'Archive'}</button>` : ''}</div></div>`; };
+  const manual = (me.visited || []).filter(n => !trips.some(t => (t.end < td || t.archived) && tripPlaces(t).countries.includes(n))).sort();
+  $('#globeList').innerHTML = `${upc.length ? `<h3>Upcoming & current</h3>${upc.map(row).join('')}` : ''}<h3>Past & archived</h3>${past.length ? past.map(row).join('') : '<p class="tag" style="white-space:normal">Trips you’ve finished or archived show up here, and their countries light up on the globe.</p>'}
+    <h3>Also visited</h3>${manual.length ? `<div class="gman">${manual.map(n => `<button class="pc on" data-unvisit="${esc(n)}">${esc(n)} ×</button>`).join('')}</div>` : ''}<p class="tag" style="white-space:normal;margin-top:6px">Tap any country on the globe to mark places you went before Waypoint.</p>`;
+  const L = $('#globeList');
+  L.querySelectorAll('[data-fly]').forEach(b => b.onclick = () => { const t = trips.find(x => x.id === b.dataset.fly); gState.sel = t.id; renderGlobeList(); flyTo(tripPlaces(t).center); });
+  L.querySelectorAll('[data-gopen]').forEach(b => b.onclick = () => { const t = trips.find(x => x.id === b.dataset.gopen); curId = t.id; openArchived = !!t.archived; view = null; closeGlobe(); render(); window.scrollTo({ top: 0 }); });
+  L.querySelectorAll('[data-garc]').forEach(b => b.onclick = () => { const t = trips.find(x => x.id === b.dataset.garc); setArchived(t, !t.archived).then(() => { renderGlobeList(); drawGlobe(); }); });
+  L.querySelectorAll('[data-unvisit]').forEach(b => b.onclick = () => toggleVisited(b.dataset.unvisit));
+}
+
 // ── All plans: one compact, clickable list that fits the screen ────
 function openPlans() { $('#plansOv').hidden = false; document.body.classList.add('ovopen'); renderPlans(); $('#plansOv').querySelector('[data-closeov]').focus(); }
 function closePlans() { $('#plansOv').hidden = true; document.body.classList.remove('ovopen'); }
@@ -1572,6 +1737,7 @@ function openTrip(t) {
   lodgeDraft = t ? JSON.parse(JSON.stringify(Array.isArray(t.lodging) && t.lodging.length ? t.lodging : [])) : null; lodgeSuggest = t ? lodgingOf(t).filter(x => x.derived) : []; renderLodgeEdit();
   f.name.value = t?.name || ''; f.place.value = t?.place || ''; f.start.value = t?.start || ''; f.end.value = t?.end || ''; f.cur.value = t ? t.cur : '£';
   $('#delTrip').hidden = !t || !isOwner(t);
+  $('#arcTrip').hidden = !t || !canEdit(t); if (t) $('#arcTrip').textContent = t.archived ? 'Restore trip' : 'Archive trip';
   openSheet('#tripScrim');
 }
 $('#newTrip').onclick = () => openTrip();
@@ -1658,7 +1824,7 @@ $('#delTrip').onclick = async () => {
   if (error) return fail(error);
   curId = null; view = null; toast('Trip deleted'); reload();
 };
-$('#tripSel').onchange = e => { if (e.target.value === '__new') { e.target.value = curId; return openTrip(); } curId = e.target.value; view = null; render(); };
+$('#tripSel').onchange = e => { const v = e.target.value; if (v === '__new') { e.target.value = curId; return openTrip(); } if (v === '__travels') { e.target.value = curId; return openGlobe(); } curId = v; view = null; openArchived = !!trips.find(x => x.id === v)?.archived; render(); };
 
 // ── Passengers (trip owner invites; everyone sees the list) ────────
 const initials = n => (n || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();

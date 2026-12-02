@@ -79,6 +79,14 @@
   <div class="bkbody" id="listsBody"></div>
 </div></div>
 
+<div class="ovl" id="globeOv" hidden role="dialog" aria-modal="true" aria-labelledby="globeH"><div class="ovin globein">
+  <div class="ovhead"><div><h2 id="globeH">My travels</h2><div class="gstats" id="globeStats"></div></div><button class="ghost" type="button" data-closegl>Close</button></div>
+  <div class="gbody"><div class="gstage"><canvas id="globeCv" aria-label="Globe of countries you've visited" role="img"></canvas><div class="gtip" id="globeTip" hidden></div>
+    <div class="gctl"><button class="ghost sm" id="gZoomIn" aria-label="Zoom in">+</button><button class="ghost sm" id="gZoomOut" aria-label="Zoom out">−</button><button class="ghost sm" id="gFlat">Flat map</button></div>
+    <div class="glegend"><span><i style="background:#dc241f"></i>Visited</span><span><i style="background:#6f86ff"></i>Upcoming</span><span><i class="pinlg"></i>Trip</span></div></div>
+    <div class="glist" id="globeList"></div></div>
+</div></div>
+
 <div class="scrim" id="itemScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="itemH">
   <h2 id="itemH">Add to itinerary</h2>
   <form class="f" id="itemForm">
@@ -108,7 +116,7 @@
     <label>Currency symbol<input name="cur" maxlength="4" placeholder="£"></label>
     <div class="share" id="lodgeEdit" hidden></div>
     <div class="share" id="typeEdit" hidden></div>
-    <div class="acts"><button class="primary" type="submit">Save</button><button class="ghost" type="button" data-close>Cancel</button><button class="danger" type="button" id="delTrip" hidden>Delete trip</button></div>
+    <div class="acts"><button class="primary" type="submit">Save</button><button class="ghost" type="button" data-close>Cancel</button><button class="ghost" type="button" id="arcTrip" hidden>Archive trip</button><button class="danger" type="button" id="delTrip" hidden>Delete trip</button></div>
   </form>
 </div></div>
 
@@ -141,7 +149,7 @@
     <label>New password <span class="opt">(leave blank to keep)</span><input type="password" name="password" minlength="6" autocomplete="new-password"></label>
     <div class="acts"><button class="primary" type="submit">Save</button><button class="ghost" type="button" data-close>Close</button></div>
   </form>
-  <div class="acts" style="margin-top:18px;border-top:1px solid var(--line);padding-top:16px"><button class="danger" type="button" id="signOut">Sign out</button></div>
+  <div class="acts" style="margin-top:18px;border-top:1px solid var(--line);padding-top:16px"><button class="ghost" type="button" id="acctTravels">My travels (globe)</button><button class="danger" type="button" id="signOut">Sign out</button></div>
 </div></div>
 
 <input type="file" accept="image/*" id="quickPhoto" hidden>
