@@ -251,9 +251,9 @@ try { curId = localStorage.getItem('wp.trip'); } catch (e) {}
 
 const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{}, styles:r.type_styles||{}, lodging:Array.isArray(r.lodging) ? r.lodging : null, archived:r.archived_at || null, pass:r.pass_name || '' });
 // what still needs sorting at the door: pay there, show the sightseeing pass, or already paid
-const PAY = { due: 'Pay on arrival', pass: 'Use pass', paid: 'Paid' };
+const PAY = { due: 'Pay on arrival', pass: 'Use pass', paid: 'Paid', free: 'Nothing needed' };
 const payLabel = (k, t = cur()) => k === 'pass' ? (t?.pass ? 'Use ' + t.pass : 'Use pass') : PAY[k] || '';
-const PAYIC = { due: '<path d="M15 6.5A4 4 0 0 0 9 9v9M7 13h6M6.5 18H16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>', pass: '<rect x="3" y="6" width="18" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 10.5h6M7 13.5h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>', paid: '<path d="M5.5 12.5l4 4 9-9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>', none: '<path d="M15 6.5A4 4 0 0 0 9 9v9M7 13h6M6.5 18H16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' };
+const PAYIC = { due: '<path d="M15 6.5A4 4 0 0 0 9 9v9M7 13h6M6.5 18H16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>', pass: '<rect x="3" y="6" width="18" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 10.5h6M7 13.5h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>', paid: '<path d="M5.5 12.5l4 4 9-9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>', free: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 12h7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>', clear: '<path d="M7 7l10 10M17 7L7 17" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>', none: '<path d="M15 6.5A4 4 0 0 0 9 9v9M7 13h6M6.5 18H16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' };
 const ppText = (i, t = cur()) => i.pay === 'due' && parseFloat(i.pp) ? `${money(parseFloat(i.pp), t?.cur)} per person` : '';
 const payText = i => payLabel(i.pay) + (ppText(i) ? ' · ' + ppText(i) : '');
 const payChip = (i, w) => i.pay ? `<span class="paytag ${i.pay}"${w ? ` data-pay="${esc(i.id)}" role="button" tabindex="0" aria-label="${esc(payText(i))}: change"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC[i.pay]}</svg>${esc(payLabel(i.pay))}${ppText(i) ? ` <b>· ${esc(ppText(i))}</b>` : ''}</span>` : (w ? `<span class="paytag none" data-pay="${esc(i.id)}" role="button" tabindex="0" aria-label="Mark payment or pass for ${esc(i.title)}" title="Pay or pass?"><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC.none}</svg>Pay / pass</span>` : '');
@@ -1211,8 +1211,8 @@ $('#quickPhoto').onchange = async e => {
 // tap the chip on a tile → a small menu to set what's needed at the door
 function openPayMenu(anchor) {
   const it = items.find(x => x.id === anchor.dataset.pay); if (!it) return;
-  const m = $('#payMenu'), opts = [['due'], ['pass'], ['paid'], ['', 'Nothing needed']];
-  m.innerHTML = `<p>${esc(it.title)}</p>` + opts.map(([k, lab]) => `<button class="pm ${k || 'none'}${(it.pay || '') === k ? ' on' : ''}" data-v="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC[k || 'none']}</svg>${esc(lab || payLabel(k))}</button>`).join('');
+  const m = $('#payMenu'), opts = [['due'], ['pass'], ['paid'], ['free'], ...(it.pay ? [['', 'Clear']] : [])];
+  m.innerHTML = `<p>${esc(it.title)}</p>` + opts.map(([k, lab]) => `<button class="pm ${k || 'clear'}${it.pay === k ? ' on' : ''}" data-v="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC[k || 'clear']}</svg>${esc(lab || payLabel(k))}</button>`).join('');
   m.hidden = false;
   const r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.left)) + 'px';
@@ -1241,7 +1241,7 @@ async function setPay(it, v, pp) {
   const row = { pay: v || null }; if (v === 'due' && (it.pp !== '' || wasPP !== '')) row.pay_pp = it.pp === '' ? null : Number(it.pp);
   const { error } = await sb.from('items').update(row).eq('id', it.id);
   if (error) { it.pay = was; it.pp = wasPP; render(); return fail(error); }
-  toast(v ? `${it.title}: ${payText(it)}` : `${it.title}: nothing needed`, () => setPay(it, was, wasPP));
+  toast(v ? `${it.title}: ${payText(it)}` : `${it.title}: cleared`, () => setPay(it, was, wasPP));
 }
 async function toggleDone(it) {
   const was = it.done; it.done = !was; render(); if (!$('#plansOv').hidden) renderPlans();
@@ -1848,7 +1848,7 @@ function openItem(i, day) {
   const v = i || { type:'activity', day: day ?? ((view === 'all' || view === 'ideas') ? '' : view) };
   for (const k of ['title','start','end','place','conf','cost','link','notes']) f[k].value = v[k] ?? '';
   f.day.value = v.day ?? ''; f.done.checked = !!v.done;
-  f.pay.innerHTML = `<option value="">Nothing needed</option>` + Object.keys(PAY).map(k => `<option value="${k}">${esc(payLabel(k, t))}</option>`).join(''); f.pay.value = v.pay || ''; f.pp.value = v.pp ?? ''; $('#ppWrap').hidden = f.pay.value !== 'due'; $('#ppCur').textContent = t?.cur || '';
+  f.pay.innerHTML = `<option value="">Not set</option>` + Object.keys(PAY).map(k => `<option value="${k}">${esc(payLabel(k, t))}</option>`).join(''); f.pay.value = v.pay || ''; f.pp.value = v.pp ?? ''; $('#ppWrap').hidden = f.pay.value !== 'due'; $('#ppCur').textContent = t?.cur || '';
   renderTypePick();
   f.querySelector(`input[name=type][value="${tkey(v.type)}"]`).checked = true;
   $('#delItem').hidden = !i || !w;

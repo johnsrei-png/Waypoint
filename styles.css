@@ -738,7 +738,7 @@ body.ovopen{overflow:hidden}
 .paymenu .pm svg{width:18px;height:18px}
 .paymenu .pm:hover,.paymenu .pm:focus-visible{background:var(--bg)}
 .paymenu .pm.on{background:var(--bg);font-weight:700}
-.paymenu .pm.due svg{color:#c27400}.paymenu .pm.pass svg{color:#6a3ad0}.paymenu .pm.paid svg{color:#1d8a47}.paymenu .pm.none svg{color:var(--mute);opacity:.5}
+.paymenu .pm.due svg{color:#c27400}.paymenu .pm.pass svg{color:#6a3ad0}.paymenu .pm.paid svg{color:#1d8a47}.paymenu .pm.free svg{color:#475569}.paymenu .pm.clear{color:var(--mute);border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:2px}.paymenu .pm.clear svg{color:var(--mute)}
 .pbadge{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:999px;flex:none}
 .pbadge svg{width:14px;height:14px}
 .pbadge.due{background:#fff1d6;color:#8a4b00}.pbadge.pass{background:#efe8ff;color:#5b2bb5}.pbadge.paid{background:#e3f6e8;color:#17703a}
@@ -772,3 +772,6 @@ body.ovopen{overflow:hidden}
 .gcrow{display:flex;align-items:center;justify-content:space-between;gap:10px;border:0;background:none;font:inherit;color:inherit;padding:6px;border-radius:10px;cursor:pointer;text-align:left;min-height:36px}
 .gcrow:hover{background:var(--bg)}
 .gcrow .avs{display:inline-flex;flex:none}
+.paytag.free{background:#eef1f5;color:#475569;border-color:#cbd3de}
+.pbadge.free{background:#eef1f5;color:#475569}
+@media (prefers-color-scheme:dark){.paytag.free{background:#232a35;color:#b8c2d1;border-color:#3a4454}.pbadge.free{background:#232a35;color:#b8c2d1}}
