@@ -22,6 +22,7 @@
   <div class="brand"><svg class="roundel" viewBox="0 0 26 26" aria-hidden="true"><path d="M13 1.5c-5 0-9 3.9-9 8.8 0 6.4 9 14.2 9 14.2s9-7.8 9-14.2c0-4.9-4-8.8-9-8.8z" fill="#dc241f"/><circle cx="13" cy="10.3" r="3.6" fill="#fff"/></svg><span>Waypoint</span></div>
   <select class="trip" id="tripSel" aria-label="Choose trip" hidden></select>
   <div class="vsw" id="vsw" role="group" aria-label="View" hidden>
+    <button type="button" data-vw="today" aria-label="Today"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="lbl">Today</span></button>
     <button type="button" data-vw="list" aria-label="List"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><span class="lbl">List</span></button>
     <button type="button" data-vw="cal" aria-label="Calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M3 10h18M8 3v4M16 3v4M9 14h2M13 14h2M9 17h2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="lbl">Calendar</span></button>
     <button type="button" data-vw="map" aria-label="Map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg><span class="lbl">Map</span></button>
@@ -71,6 +72,12 @@
   <div class="lbstage"><button class="lbnav" id="lbPrev" type="button" aria-label="Previous">‹</button><img id="lbImg" alt=""><button class="lbnav" id="lbNext" type="button" aria-label="Next">›</button></div>
   <input class="lbcap" id="lbCap" maxlength="200" aria-label="Caption">
 </div>
+
+<div class="ovl" id="listsOv" hidden role="dialog" aria-modal="true" aria-labelledby="listsH"><div class="ovin bkov">
+  <div class="ovhead"><div><h2 id="listsH">Lists</h2><p id="listsSub" class="dtitle"></p></div><button class="ghost" type="button" data-closels>Close</button></div>
+  <div class="pbar"><i id="listsBar"></i></div>
+  <div class="bkbody" id="listsBody"></div>
+</div></div>
 
 <div class="scrim" id="itemScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="itemH">
   <h2 id="itemH">Add to itinerary</h2>

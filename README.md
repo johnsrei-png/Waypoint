@@ -27,6 +27,9 @@ Also run `supabase/02-passengers.sql`. Then in **Authentication → Sign In / Pr
 ### 1c. Map + distances
 Run `ALTER TABLE` lines from `supabase/03-map.sql` (adds `lat`/`lng` to items). New places are located automatically with OpenStreetMap when you save them.
 
+### 1d. More features
+Run the numbered files in `supabase/` that you haven't run yet (`04`–`10`): trip settings, photos, bookings, album, profile pictures and lists. Each is safe to re-run.
+
 ### 2. Connect the app
 1. In Supabase, go to **Project Settings → API**.
 2. Copy the **Project URL** and the **Publishable key** (`sb_publishable_...`, or the legacy anon key) into `config.js`.

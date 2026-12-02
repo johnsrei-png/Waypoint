@@ -103,7 +103,7 @@ async function sendSteps(table, steps) {
 }
 function queueWrite(table, steps) {
   const ins = steps.find(([m]) => m === 'insert');
-  if (ins && ['items', 'trips', 'bookings'].includes(table)) {       // give new rows their id now, so later edits can find them
+  if (ins && ['items', 'trips', 'bookings', 'trip_lists'].includes(table)) {       // give new rows their id now, so later edits can find them
     const rows = Array.isArray(ins[1][0]) ? ins[1][0] : [ins[1][0]];
     for (const r of rows) if (!r.id) r.id = crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const v = Math.random() * 16 | 0; return (c === 'x' ? v : (v & 3 | 8)).toString(16); });
   }
@@ -278,7 +278,7 @@ const fail = err => { console.error(err); toast(isNetErr(err) || !navigator.onLi
 // ── Data ───────────────────────────────────────────────────────────
 async function load() {
   if (forced && useCache()) return;
-  const T = ['trips', 'items', 'trip_members', 'profiles', 'bookings', 'trip_photos', 'album_seen'];
+  const T = ['trips', 'items', 'trip_members', 'profiles', 'bookings', 'trip_photos', 'album_seen', 'trip_lists'];
   const rs = await Promise.all(T.map(t => sb.from(t).select('*')));
   const err = rs.slice(0, 4).find(r => r.error)?.error;
   if (err) {
@@ -288,7 +288,7 @@ async function load() {
     return;
   }
   const fresh = {}; T.forEach((t, k) => { fresh[t] = rs[k].error ? null : rs[k].data; });
-  bookingsReady = !!fresh.bookings; albumReady = !!fresh.trip_photos; seenDb = !!fresh.album_seen;
+  listsReady = !!fresh.trip_lists; bookingsReady = !!fresh.bookings; albumReady = !!fresh.trip_photos; seenDb = !!fresh.album_seen;
   for (const t of T) fresh[t] = fresh[t] || [];
   raw = fresh;
   for (const o of outbox) applyLocal(o.table, o.steps);          // keep changes that haven't synced yet
@@ -301,14 +301,14 @@ async function load() {
 function useCache() {
   const c = readCache(); if (!c?.raw) return false;
   raw = c.raw; savedAt = c.savedAt; offline = true;
-  bookingsReady = true; albumReady = true;
+  bookingsReady = true; albumReady = true; listsReady = true;
   for (const o of outbox) applyLocal(o.table, o.steps);
   applyRaw(false); return true;
 }
 function applyRaw(announce) {
   const before = new Set(album.map(p => p.id)), firstLoad = !albumLoaded;
   trips = raw.trips.map(tripRow); items = raw.items.map(itemRow); members = raw.trip_members; profiles = raw.profiles;
-  bookings = raw.bookings.map(bookRow); album = raw.trip_photos; albumLoaded = true;
+  bookings = raw.bookings.map(bookRow); album = raw.trip_photos; albumLoaded = true; lists = raw.trip_lists || [];
   for (const r of raw.album_seen) if (String(r.seen_at) > (albumSeen[r.trip_id] || '')) albumSeen[r.trip_id] = r.seen_at;
   if (announce && !firstLoad) announcePhotos(album.filter(p => !before.has(p.id) && p.user_id !== me.id));
   loaded = true; render(); netBar();
@@ -450,10 +450,11 @@ function render() {
   try { localStorage.setItem('wp.trip', curId); } catch (e) {}
   const t = cur(), w = canEdit(t), days = daysOf(t), its = items.filter(i => i.trip === curId), td = today();
   $('#tripSel').innerHTML = trips.map(x => `<option value="${esc(x.id)}"${x.id === curId ? ' selected' : ''}>${esc(x.name)}</option>`).join('') + '<option value="__new">+ New trip…</option>';
-  if (!view || (view !== 'all' && view !== 'ideas' && view !== 'map' && view !== 'cal' && !days.includes(view))) view = days.includes(td) ? td : 'all';
+  if (!view || (view !== 'all' && view !== 'ideas' && view !== 'map' && view !== 'cal' && view !== 'today' && !days.includes(view))) view = days.includes(td) ? 'today' : 'all';
   $('#fab').hidden = !w;
   document.body.classList.toggle('calmode', view === 'cal');
-  $('#vsw').querySelectorAll('[data-vw]').forEach(b => { const on = b.dataset.vw === (view === 'map' ? 'map' : view === 'cal' ? 'cal' : 'list'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  const focus = view === 'cal' || view === 'today';
+  $('#vsw').querySelectorAll('[data-vw]').forEach(b => { const on = b.dataset.vw === (['map', 'cal', 'today'].includes(view) ? view : 'list'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
 
   // ── Header stats ──
   let count = { big:'', small:'' };
@@ -465,7 +466,7 @@ function render() {
   const shared = members.filter(m => m.trip_id === t.id).length;
   const role = isOwner(t) ? '' : `<span class="badge">${w ? 'Passenger · can edit' : 'Passenger · view only'}</span>`;
   const stat = (big, small, cls='') => `<div class="stat${cls}"><b>${esc(big)}</b><span>${esc(small)}</span></div>`;
-  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat${unreadPhotos(t).length ? ' hasnew' : ''}" id="statAlbum" aria-label="Trip photo album${unreadPhotos(t).length ? ', ' + unreadPhotos(t).length + ' new' : ''}">${unreadPhotos(t).length ? `<i class="newbadge">${unreadPhotos(t).length} new</i>` : ''}<b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
+  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat${unreadPhotos(t).length ? ' hasnew' : ''}" id="statAlbum" aria-label="Trip photo album${unreadPhotos(t).length ? ', ' + unreadPhotos(t).length + ' new' : ''}">${unreadPhotos(t).length ? `<i class="newbadge">${unreadPhotos(t).length} new</i>` : ''}<b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + (() => { const pk = lists.filter(x => x.trip_id === t.id && x.list === 'packing'), dn = pk.filter(x => x.done).length; return `<button class="stat link-stat" id="statLists" aria-label="Packing and to-do lists"><b>${pk.length ? dn + '/' + pk.length : '0'}</b><span>packed <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>`; })() + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
   const nDay = d => its.filter(i => i.day === d).length;
 
   // ── Day navigation: chips on phones, sidebar on wide screens ──
@@ -485,17 +486,18 @@ function render() {
   }
   else if (view === 'map') body = mapView(t, days, its);
   else if (view === 'cal') body = calView(t, days, its, w);
+  else if (view === 'today') body = todayView(t, days, its, w);
   else if (view === 'ideas') { const l = its.filter(i => !i.day).sort(byPos); body = `<div class="dhead"><div class="dbadge idea">${iconSvg('note')}</div><div class="dh"><h2>Ideas</h2><p class="dtitle">Not on a day yet. Tap one to schedule it.</p></div></div>` + (l.length ? `<ol class="tl">${l.map(card).join('')}</ol>` : emptyBox('No ideas saved', 'Park places you might visit here, then move them onto a day.', w ? '' : undefined)); }
   else body = dayBlock(view, its.filter(i => i.day === view).sort(byPos), td, false, w);
 
   const route = `<svg class="route" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true"><path d="M10 140 C 180 10, 420 10, 590 120" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="2 10" stroke-linecap="round"/><circle cx="10" cy="140" r="6" fill="currentColor"/><circle cx="590" cy="120" r="9" fill="none" stroke="currentColor" stroke-width="3"/></svg>`;
-  app.innerHTML = (view === 'cal' ? '' : `<section class="hero">${route}<div class="in hero-in">
+  app.innerHTML = (focus ? '' : `<section class="hero">${route}<div class="in hero-in">
       <div class="htxt">${t.place ? `<p class="where"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/><circle cx="12" cy="9" r="2.6" fill="var(--hero)"/></svg>${esc(t.place)}</p>` : ''}<h1>${esc(t.name)}</h1>
         <p class="when">${fmt(t.start,{weekday:'short',month:'long',day:'numeric'})} – ${fmt(t.end,{weekday:'short',month:'long',day:'numeric',year:'numeric'})}</p>
         <div class="hacts">${w ? `<button class="hbtn" id="editTrip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Trip settings</button>` : ''}${role}</div>${paxStrip(t)}</div>
       <div class="stats">${stats}</div></div></section>`) + `
-    <nav class="days${view === 'cal' ? ' hide' : ''}" aria-label="Days"><div class="in days-in">${strip}</div></nav>
-    <div class="in layout${view === 'cal' ? ' wide' : ''}"><aside class="side" aria-label="Days">${side}</aside><div class="mainc">${body}</div></div>`;
+    <nav class="days${focus ? ' hide' : ''}" aria-label="Days"><div class="in days-in">${strip}</div></nav>
+    <div class="in layout${focus ? ' wide' + (view === 'today' ? ' todaylay' : '') : ''}"><aside class="side" aria-label="Days">${side}</aside><div class="mainc">${body}</div></div>`;
 
   app.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; render(); window.scrollTo({top: Math.min(window.scrollY, app.querySelector('.layout').offsetTop - 70)}); });
   app.querySelectorAll('.card').forEach(b => b.onclick = e => { if (e.target.closest('a')) return; const tk = e.target.closest('[data-book]'); if (tk) return openBookings(tk.dataset.book); openItem(items.find(i => i.id === b.dataset.id)); });
@@ -504,6 +506,8 @@ function render() {
   app.querySelectorAll('[data-mapday]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); mapDay = b.dataset.mapday; view = 'map'; render(); window.scrollTo({ top: 0 }); });
   if (view === 'map') initMap(t, days, its);
   if (view === 'cal') initCal(t, days, its, w);
+  if (view === 'today') initToday(t);
+  wantWeather(t, days, its);
   const ea = $('#expAll'), ca = $('#colAll');
   if (ea) ea.onclick = () => { saveOpen(t.id, new Set(days)); render(); };
   if (ca) ca.onclick = () => { saveOpen(t.id, new Set()); render(); };
@@ -512,6 +516,8 @@ function render() {
   const sp = $('#statPlans'); if (sp) sp.onclick = openPlans;
   const sb2 = $('#statBook'); if (sb2) sb2.onclick = () => openBookings();
   const sa = $('#statAlbum'); if (sa) sa.onclick = openAlbum;
+  const sl = $('#statLists'); if (sl) sl.onclick = () => openLists();
+  if (!$('#listsOv').hidden) renderLists();
   if (!$('#albumOv').hidden) renderAlbum();
   if (!$('#bookOv').hidden) renderBookings();
   if (!$('#plansOv').hidden) renderPlans();
@@ -649,7 +655,7 @@ function calView(t, days, its, w) {
   const estHH = calFit ? Math.max(22, (window.innerHeight - 330) / (span / 60)) : HH;   // only used to pick compact cards
   const pct = m => `${(m - lo) / span * 100}%`;
   const hours = []; for (let m = lo; m < hi; m += 60) hours.push(m);
-  const head = days.map(d => `<div class="chead${d === td ? ' today' : ''}" data-day="${esc(d)}"><b>${fmt(d,{weekday:'short'})} ${fmt(d,{day:'numeric'})}</b><span>${esc(t.titles?.[d] || '')}</span></div>`).join('');
+  const head = days.map(d => `<div class="chead${d === td ? ' today' : ''}" data-day="${esc(d)}"><b>${fmt(d,{weekday:'short'})} ${fmt(d,{day:'numeric'})}${wxChip(d, true)}</b><span>${esc(t.titles?.[d] || '')}</span></div>`).join('');
   const any = days.map(d => `<div class="cany" data-day="${esc(d)}">${its.filter(i => i.day === d && !i.start).sort(byPos).map(i => `<div class="cchip${w ? ' dr' : ''}" data-id="${esc(i.id)}" style="${tcol(i.type)}" title="${esc(i.title)}">${svg(i.type)}<span>${esc(i.title)}</span></div>`).join('')}</div>`).join('');
   const cols = days.map(d => {
     const evs = layoutDay(timed.filter(i => i.day === d).map(i => { const s = toMin(i.start), e0 = toMin(i.end); const e = e0 != null && e0 > s ? e0 : s + 60; return { i, s, e, open: e0 == null || e0 <= s }; }));
@@ -796,6 +802,205 @@ async function commit(d) {
   reload();
 }
 
+
+// ── Weather (Open-Meteo, free, no key). Forecast ~16 days out; further out, the same dates last year ──
+const WX = { sun:['Sunny','<circle cx="12" cy="12" r="4.5" fill="#f5b301"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" stroke="#f5b301" stroke-width="2" stroke-linecap="round"/>'],
+  part:['Partly cloudy','<circle cx="9" cy="9" r="3.6" fill="#f5b301"/><path d="M7 19h10a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.4 1.6A3.3 3.3 0 0 0 7 19z" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1.2"/>'],
+  cloud:['Cloudy','<path d="M6.5 19h11a4.5 4.5 0 0 0 0-9 6 6 0 0 0-11.4 1.8A3.6 3.6 0 0 0 6.5 19z" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1.2"/>'],
+  fog:['Fog','<path d="M4 9h16M3 13h18M5 17h14" stroke="#94a3b8" stroke-width="2.2" stroke-linecap="round"/>'],
+  rain:['Rain','<path d="M6.5 15h11a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.4 1.6A3.2 3.2 0 0 0 6.5 15z" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1.2"/><path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3" stroke="#3b82f6" stroke-width="2" stroke-linecap="round"/>'],
+  snow:['Snow','<path d="M6.5 15h11a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.4 1.6A3.2 3.2 0 0 0 6.5 15z" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.2"/><circle cx="8" cy="19" r="1.2" fill="#60a5fa"/><circle cx="12" cy="20.5" r="1.2" fill="#60a5fa"/><circle cx="16" cy="19" r="1.2" fill="#60a5fa"/>'],
+  storm:['Storms','<path d="M6.5 14h11a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.4 1.6A3.2 3.2 0 0 0 6.5 14z" fill="#94a3b8"/><path d="M12 14l-2 4h3l-2 4" stroke="#f59e0b" stroke-width="2" fill="none" stroke-linejoin="round"/>'] };
+const wxKind = c => c == null ? 'cloud' : c <= 1 ? 'sun' : c <= 2 ? 'part' : c <= 3 ? 'cloud' : c <= 48 ? 'fog' : c <= 67 || (c >= 80 && c <= 82) ? 'rain' : c <= 77 || c === 85 || c === 86 ? 'snow' : 'storm';
+const wxIcon = c => `<svg class="wxi" viewBox="0 0 24 24" aria-hidden="true">${WX[wxKind(c)][1]}</svg>`;
+let wxUnit = (() => { try { return localStorage.getItem('wp.wxUnit') || 'F'; } catch (e) { return 'F'; } })();
+const deg = c => c == null ? '–' : Math.round(wxUnit === 'F' ? c * 9 / 5 + 32 : c) + '°';
+let wxStore = (() => { try { return JSON.parse(localStorage.getItem('wp.wx') || '{}'); } catch (e) { return {}; } })();
+const wxBusy = {};
+const median = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
+function dayLoc(d) {                            // where a day happens: the middle of its mapped stops (flights aside)
+  const pts = items.filter(i => i.trip === curId && i.lat != null && i.type !== 'flight');
+  const day = pts.filter(i => i.day === d), use = day.length ? day : pts;
+  if (!use.length) return null;
+  return { lat: Math.round(median(use.map(i => i.lat)) * 10) / 10, lng: Math.round(median(use.map(i => i.lng)) * 10) / 10 };
+}
+const wxKey = l => `${l.lat},${l.lng}`;
+function wxFor(d) {
+  const l = dayLoc(d); if (!l) return null;
+  const w = wxStore[wxKey(l)]; if (!w) return null;
+  return w.days[d] ? { ...w.days[d], typical: false } : w.past?.[d] ? { ...w.past[d], typical: true } : null;
+}
+function wxChip(d, small) {
+  const w = wxFor(d); if (!w) return '';
+  return `<span class="wx${small ? ' sm' : ''}${w.typical ? ' typ' : ''}" title="${w.typical ? 'Same date last year (forecast not out yet)' : WX[wxKind(w.code)][0]}">${wxIcon(w.code)}<b>${deg(w.hi)}</b><em>${deg(w.lo)}</em>${!small && w.rain != null && !w.typical ? `<i>${w.rain}%</i>` : ''}</span>`;
+}
+async function fetchWx(l, days) {
+  const k = wxKey(l), old = wxStore[k];
+  if (wxBusy[k] || (old && Date.now() - old.at < 3 * 3600e3)) return false;
+  if (!navigator.onLine || forced) return false;
+  wxBusy[k] = true;
+  try {
+    const base = `latitude=${l.lat}&longitude=${l.lng}&timezone=auto`;
+    const f = await (await fetch(`https://api.open-meteo.com/v1/forecast?${base}&forecast_days=16&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset`)).json();
+    const out = { at: Date.now(), days: {}, past: old?.past || {}, now: f.current ? { t: f.current.temperature_2m, code: f.current.weather_code, time: f.current.time } : null };
+    (f.daily?.time || []).forEach((d, n) => { out.days[d] = { code: f.daily.weather_code[n], hi: f.daily.temperature_2m_max[n], lo: f.daily.temperature_2m_min[n], rain: f.daily.precipitation_probability_max?.[n], rise: f.daily.sunrise?.[n], set: f.daily.sunset?.[n] }; });
+    const missing = days.filter(d => !out.days[d] && !out.past[d]);
+    if (missing.length) {                       // beyond the forecast: same dates last year, as a guide
+      const shift = d => { const [y, m, dd] = d.split('-'); return `${+y - 1}-${m}-${dd}`; };
+      const a = await (await fetch(`https://archive-api.open-meteo.com/v1/archive?${base}&start_date=${shift(missing[0])}&end_date=${shift(missing[missing.length - 1])}&daily=weather_code,temperature_2m_max,temperature_2m_min`)).json();
+      (a.daily?.time || []).forEach((d, n) => { const [y, m, dd] = d.split('-'); out.past[`${+y + 1}-${m}-${dd}`] = { code: a.daily.weather_code[n], hi: a.daily.temperature_2m_max[n], lo: a.daily.temperature_2m_min[n] }; });
+    }
+    wxStore[k] = out; try { localStorage.setItem('wp.wx', JSON.stringify(wxStore)); } catch (e) {}
+    return true;
+  } catch (e) { return false; } finally { wxBusy[k] = false; }
+}
+let wxPending = false;
+async function wantWeather(t, days) {
+  if (wxPending) return; wxPending = true;
+  const locs = {}; for (const d of days) { const l = dayLoc(d); if (l) locs[wxKey(l)] = l; }
+  let changed = false;
+  for (const l of Object.values(locs)) changed = (await fetchWx(l, days)) || changed;
+  wxPending = false;
+  if (changed) render();
+}
+
+// ── Today: what's next, when to leave, the weather and today's tickets ──
+function stayFor(d) {                           // where you're sleeping the night before / that day
+  const st = items.filter(i => i.trip === curId && i.type === 'stay' && i.lat != null && i.day && i.day <= d && !/^check out/i.test(i.title)).sort((a, b) => a.day.localeCompare(b.day));
+  return st[st.length - 1] || null;
+}
+function todayView(t, days, its, w) {
+  const td = today(), inTrip = days.includes(td), before = td < t.start;
+  if (!inTrip && !before) {
+    const done = its.filter(i => i.day && i.done).length, n = its.filter(i => i.day).length;
+    return `<div class="tdwrap"><section class="tdhero"><p class="tdk">Trip complete</p><h1>Welcome home from ${esc(t.place || t.name)}</h1><p class="tdsub">${done} of ${n} plans done · ${album.filter(p => p.trip_id === t.id).length} photos in the album</p>
+      <div class="acts"><button class="primary" id="tdAlbum">Open the album</button><button class="ghost" data-vw-go="all">See the whole trip</button></div></section></div>`;
+  }
+  const d = inTrip ? td : t.start, preview = !inTrip;
+  const l = its.filter(i => i.day === d).sort(byPos);
+  const n = new Date(), nowM = preview ? -1 : n.getHours() * 60 + n.getMinutes();
+  const next = l.find(i => i.start && !i.done && (toMin(i.end) ?? toMin(i.start) + 30) >= nowM) || (preview ? l.find(i => i.start) : null);
+  const dayN = days.indexOf(d) + 1, greet = n.getHours() < 12 ? 'Good morning' : n.getHours() < 17 ? 'Good afternoon' : 'Good evening';
+  const wxT = wxFor(d), loc = dayLoc(d), wsNow = loc && wxStore[wxKey(loc)]?.now;
+  // leave-by: walking time from the previous mapped stop today, or from where you're staying
+  let leave = '';
+  if (next && next.lat != null) {
+    const k = l.indexOf(next), prev = [...l.slice(0, k)].reverse().find(i => i.lat != null && i.type !== 'flight') || stayFor(d);
+    if (prev && prev.id !== next.id) {
+      const km = hav(prev, next), walk = Math.round(km * 1.3 / 4.8 * 60), by = toMin(next.start) - (km <= 2.5 ? walk : Math.round(km * 4 + 15)) - 5;
+      const how = km <= 2.5 ? `${walk} min walk` : 'about ' + Math.round(km * 4 + 15) + ' min by transit or taxi';
+      leave = `<div class="tdleave"><b>Leave by ${t12(toHHMM(Math.max(0, by)))}</b><span>${how} from ${esc(prev.title.replace(/^check in:\s*/i, ''))} · ${fmtDist(km)}</span></div>`;
+    }
+  }
+  const startsIn = next && !preview ? (() => { const m = toMin(next.start) - nowM; return m > 0 ? (m < 60 ? `in ${m} min` : `in ${Math.floor(m / 60)} h ${m % 60} min`) : 'happening now'; })() : '';
+  const tix = bookings.filter(b => b.trip === t.id && b.day === d);
+  const tomorrow = days[days.indexOf(d) + 1], tmFirst = tomorrow && its.filter(i => i.day === tomorrow).sort(byPos)[0];
+  const holiday = HOLIDAYS[d.slice(5)];
+  const rest = l.map(i => `<div class="tdrow${i.done ? ' done' : ''}${next && i.id === next.id ? ' nx' : ''}" style="${tcol(i.type)}"><button class="pchk" data-chk="${esc(i.id)}" aria-label="${i.done ? 'Mark not done' : 'Mark done'}: ${esc(i.title)}"${w ? '' : ' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="tdmain" data-id="${esc(i.id)}"><span class="pt">${i.start ? esc(t12(i.start)) : ''}</span><span class="pi">${svg(i.type)}</span><span class="pn">${esc(i.title)}</span></button></div>`).join('');
+  return `<div class="tdwrap">
+    <section class="tdhero">
+      <p class="tdk">${preview ? `Preview · your trip starts in ${Math.round((parse(t.start) - parse(td)) / 864e5)} days` : `${greet}, ${esc((me.name || '').split(' ')[0])}`}</p>
+      <h1>${fmt(d, {weekday:'long', month:'long', day:'numeric'})}</h1>
+      <p class="tdsub">Day ${dayN} of ${days.length}${t.titles?.[d] ? ' · ' + esc(t.titles[d]) : ''}</p>
+      ${holiday ? `<p class="tdwarn">${esc(holiday)}</p>` : ''}
+    </section>
+    <div class="tdgrid">
+      <section class="tdcard tdnext">${next ? `<p class="tdk">${preview ? 'First up' : 'Up next'}${startsIn ? ` · <b>${startsIn}</b>` : ''}</p>
+        <h2 style="${tcol(next.type)}"><span class="pi">${svg(next.type)}</span>${esc(next.title)}</h2>
+        <p class="tdtime">${esc(t12(next.start))}${next.end ? '–' + esc(t12(next.end)) : ''}${next.place ? ' · ' + esc(next.place) : ''}</p>
+        ${leave}
+        <div class="acts">${next.lat != null ? `<a class="primary btnlink" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${next.lat},${next.lng}&travelmode=${'transit'}">Directions</a>` : ''}${bookings.some(b => b.item === next.id) ? `<button class="ghost" data-book="${esc(bookings.find(b => b.item === next.id).id)}">Show tickets</button>` : ''}<button class="ghost" data-id-open="${esc(next.id)}">Details</button></div>`
+        : `<p class="tdk">Up next</p><h2>${l.length ? 'Nothing else scheduled today' : 'A free day'}</h2><p class="tdtime">${l.length ? 'Everything with a time is done or past. Enjoy the rest of the day.' : 'Nothing planned. Add something, or take it easy.'}</p>`}
+      </section>
+      <section class="tdcard tdwx">${wxT ? `<p class="tdk">${wxT.typical ? 'Last year on this date' : 'Weather'}${loc ? '' : ''}</p>
+        <div class="wxbig">${wxIcon(wxT.code)}<div><b>${!preview && wsNow ? deg(wsNow.t) : deg(wxT.hi)}</b><span>${WX[wxKind(!preview && wsNow ? wsNow.code : wxT.code)][0]}</span></div></div>
+        <p class="wxline">High ${deg(wxT.hi)} · Low ${deg(wxT.lo)}${wxT.rain != null && !wxT.typical ? ` · ${wxT.rain}% chance of rain` : ''}</p>
+        ${wxT.rise && wxT.set ? `<p class="wxline">Sunrise ${t12(wxT.rise.slice(11, 16))} · Sunset ${t12(wxT.set.slice(11, 16))}</p>` : ''}
+        ${wxT.typical ? '<p class="wxline">The real forecast appears about two weeks out.</p>' : ''}
+        <button class="link" id="wxUnit">Show °${wxUnit === 'F' ? 'C' : 'F'}</button>` : `<p class="tdk">Weather</p><p class="wxline">${navigator.onLine ? 'Loading the forecast…' : 'Weather needs a connection.'}</p>`}
+      </section>
+      ${tix.length ? `<section class="tdcard tdtix"><p class="tdk">Today’s tickets</p>${tix.map(b => `<button class="tdtk" data-book="${esc(b.id)}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[KINDS[b.kind][1]]}</svg><span><b>${esc(b.title)}</b><em>${b.time ? esc(t12(b.time)) + ' · ' : ''}${b.conf ? 'Conf. ' + esc(b.conf) : b.files.length + ' file' + (b.files.length == 1 ? '' : 's')}</em></span></button>`).join('')}</section>` : ''}
+      <section class="tdcard tdlist"><p class="tdk">${preview ? 'Day 1' : 'Today'} · ${l.filter(i => i.done).length} of ${l.length} done</p>${rest || '<p class="wxline">Nothing planned.</p>'}
+        ${w ? `<button class="link" data-add="${esc(d)}">+ Add to ${preview ? 'this day' : 'today'}</button>` : ''}</section>
+      ${tomorrow ? `<section class="tdcard tdtm"><p class="tdk">Tomorrow · ${fmt(tomorrow, {weekday:'short', month:'short', day:'numeric'})}${wxChip(tomorrow, true)}</p>${tmFirst ? `<p class="wxline">First up: <b>${esc(tmFirst.title)}</b>${tmFirst.start ? ' at ' + esc(t12(tmFirst.start)) : ''}</p>` : '<p class="wxline">Nothing planned yet.</p>'}${HOLIDAYS[tomorrow.slice(5)] ? `<p class="tdwarn sm">${esc(HOLIDAYS[tomorrow.slice(5)])}</p>` : ''}<button class="link" data-vw-day="${esc(tomorrow)}">Open tomorrow</button></section>` : ''}
+    </div></div>`;
+}
+const HOLIDAYS = { '12-25': 'Christmas Day: no Tube, trains or TfL buses run, and most attractions are closed. Plan to walk or book a taxi.', '12-26': 'Boxing Day: public transport runs a reduced service, and some lines are closed. Check opening hours.', '01-01': 'New Year’s Day: Sunday service on transport, and many places open late or are closed.' };
+function initToday(t) {
+  app.querySelectorAll('.tdrow .pchk').forEach(b => b.onclick = () => { const it = items.find(i => i.id === b.dataset.chk); if (it) toggleDone(it); });
+  app.querySelectorAll('.tdmain, [data-id-open]').forEach(b => b.onclick = () => openItem(items.find(i => i.id === (b.dataset.id || b.dataset.idOpen))));
+  app.querySelectorAll('[data-book]').forEach(b => b.onclick = () => openBookings(b.dataset.book));
+  app.querySelectorAll('[data-vw-day]').forEach(b => b.onclick = () => { view = b.dataset.vwDay; render(); window.scrollTo({ top: 0 }); });
+  app.querySelectorAll('[data-vw-go]').forEach(b => b.onclick = () => { view = b.dataset.vwGo; render(); });
+  const al = $('#tdAlbum'); if (al) al.onclick = openAlbum;
+  const u = $('#wxUnit'); if (u) u.onclick = () => { wxUnit = wxUnit === 'F' ? 'C' : 'F'; try { localStorage.setItem('wp.wxUnit', wxUnit); } catch (e) {} render(); };
+}
+setInterval(() => { if (view === 'today' && me && !document.querySelector('.scrim.open') && $('#listsOv').hidden && $('#bookOv').hidden) render(); }, 60000);
+
+// ── Packing & to-do lists (shared; everyone on the trip can tick things off) ──
+let lists = [], listsReady = false, listTab = 'packing', listWho = 'all';
+const LIST_TABS = { packing: 'Packing', todo: 'To-do' };
+const SUGGEST = {
+  packing: [['Documents', ['Passport', 'Phone & charger', 'Credit cards (no foreign transaction fee)', 'Some pounds in cash', 'Printed or saved copies of bookings']],
+    ['Clothes for London in December', ['Warm waterproof coat', 'Layers: sweaters & long sleeves', 'Comfortable waterproof walking shoes', 'Hat, gloves & scarf', 'Something nicer for dinners', 'Pajamas & underwear', 'Socks (extra pairs for wet days)']],
+    ['Gear', ['UK plug adapters (Type G)', 'Portable battery pack', 'Compact umbrella', 'Day bag or backpack', 'Reusable water bottle', 'Headphones', 'Gifts for the gift exchange']],
+    ['Toiletries & health', ['Toiletries in 100 ml bottles', 'Medications in original packaging', 'Hand warmers', 'Lip balm & lotion']]],
+  todo: [['Before you go', ['Get a UK ETA (electronic travel authorisation) for everyone: gov.uk or the UK ETA app', 'Check passports are valid', 'Tell your bank and card companies you’re traveling', 'Set up an international phone plan or eSIM', 'Download Citymapper or TfL Go, and offline Google Maps for London', 'Add a contactless card to your phone wallet (it works as a Tube ticket)', 'Download all tickets in Waypoint (status button → Download everything now)']],
+    ['Christmas logistics', ['Plan how to get to Westminster Abbey on Christmas Day (no Tube or buses)', 'Book a taxi for Christmas Day, or plan a walking route', 'Confirm Christmas Eve and Boxing Day opening hours']]] };
+function openLists(tab) { if (tab) listTab = tab; $('#listsOv').hidden = false; document.body.classList.add('ovopen'); renderLists(); }
+function closeLists() { $('#listsOv').hidden = true; if ($('#plansOv').hidden && $('#bookOv').hidden && $('#albumOv').hidden) document.body.classList.remove('ovopen'); }
+$('#listsOv').addEventListener('click', e => { if (e.target.id === 'listsOv' || e.target.closest('[data-closels]')) closeLists(); });
+function renderLists() {
+  const t = cur(); if (!t) return closeLists();
+  const box = $('#listsBody');
+  if (!listsReady) { $('#listsSub').textContent = ''; box.innerHTML = `<div class="empty"><strong>One setup step left</strong>Run <code>supabase/10-lists.sql</code> in Supabase’s SQL Editor, then reload.</div>`; return; }
+  const all = lists.filter(x => x.trip_id === t.id && x.list === listTab).sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0) || String(a.created_at).localeCompare(String(b.created_at)));
+  const pax = passengers(t);
+  const whoName = k => !k ? 'Everyone' : (pax.find(x => x.email === k || x.key === k)?.name || k.split('@')[0]);
+  const mineKey = me.email;
+  const shown = listWho === 'mine' ? all.filter(x => !x.assignee || x.assignee === mineKey) : all;
+  const done = all.filter(x => x.done).length;
+  $('#listsSub').textContent = `${t.name} · ${done} of ${all.length} ${listTab === 'packing' ? 'packed' : 'done'}`;
+  $('#listsBar').style.width = all.length ? done / all.length * 100 + '%' : '0';
+  const groups = {}; for (const x of shown) (groups[x.assignee || ''] = groups[x.assignee || ''] || []).push(x);
+  const order = Object.keys(groups).sort((a, b) => (a === '' ? -1 : b === '' ? 1 : a === mineKey ? -1 : b === mineKey ? 1 : whoName(a).localeCompare(whoName(b))));
+  const opts = `<option value="">Everyone</option>${pax.map(x => `<option value="${esc(x.email || '')}">${esc(x.name || x.email)}${x.email === mineKey ? ' (me)' : ''}</option>`).join('')}`;
+  const have = new Set(all.map(x => x.text.toLowerCase()));
+  const sugg = SUGGEST[listTab].map(([g, xs]) => [g, xs.filter(x => !have.has(x.toLowerCase()))]).filter(([, xs]) => xs.length);
+  box.innerHTML = `<div class="lsticky"><div class="lstop"><div class="seg lseg">${Object.entries(LIST_TABS).map(([k, v]) => `<button type="button" data-tab="${k}" class="${listTab === k ? 'on' : ''}">${v}</button>`).join('')}</div>
+      <div class="seg lseg2"><button type="button" data-who="all" class="${listWho === 'all' ? 'on' : ''}">Everyone’s</button><button type="button" data-who="mine" class="${listWho === 'mine' ? 'on' : ''}">Mine</button></div></div>
+    <form class="ladd" id="lAdd"><input name="text" maxlength="140" placeholder="${listTab === 'packing' ? 'Add something to pack…' : 'Add a to-do…'}" aria-label="New item"><select name="who" aria-label="Who’s responsible">${opts}</select><button class="primary" type="submit">Add</button></form></div>
+    ${order.length ? order.map(k => `<section class="lgrp"><h3>${k ? avatar(whoName(k), k, ' sm') : ''}${esc(whoName(k))}<em>${groups[k].filter(x => x.done).length}/${groups[k].length}</em></h3>${groups[k].map(x => `<div class="lrow${x.done ? ' done' : ''}"><button class="pchk" data-lchk="${esc(x.id)}" role="checkbox" aria-checked="${!!x.done}" aria-label="${esc(x.text)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button><span class="ltx">${esc(x.text)}${x.done && x.done_by && x.done_by !== me.id ? `<em> · ${esc(personName(x.done_by).split(' ')[0])}</em>` : ''}</span><select class="lwho" data-lwho="${esc(x.id)}" aria-label="Who">${opts.replace(`value="${esc(x.assignee || '')}"`, `value="${esc(x.assignee || '')}" selected`)}</select><button class="lx" data-ldel="${esc(x.id)}" aria-label="Delete ${esc(x.text)}">×</button></div>`).join('')}</section>`).join('')
+      : `<div class="empty"><strong>${listWho === 'mine' ? 'Nothing assigned to you' : 'Nothing here yet'}</strong>${listWho === 'mine' ? 'Items for “Everyone” show here too.' : 'Add your own items above, or start from the suggestions below.'}</div>`}
+    ${sugg.length ? `<details class="lsugg"${all.length ? '' : ' open'}><summary>Suggestions for ${esc(t.place || 'this trip')} in December</summary>${sugg.map(([g, xs]) => `<div class="sg"><b>${esc(g)}</b>${xs.map(x => `<label><input type="checkbox" value="${esc(x)}" checked> ${esc(x)}</label>`).join('')}</div>`).join('')}<button class="ghost" type="button" id="addSugg">Add checked items for everyone</button></details>` : ''}`;
+  box.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { listTab = b.dataset.tab; renderLists(); });
+  box.querySelectorAll('[data-who]').forEach(b => b.onclick = () => { listWho = b.dataset.who; renderLists(); });
+  $('#lAdd').onsubmit = async e => {
+    e.preventDefault(); const f = e.target, text = f.text.value.trim(); if (!text) return;
+    const { error } = await sb.from('trip_lists').insert({ trip_id: t.id, list: listTab, text, assignee: f.who.value || null, pos: Date.now() / 1e3 });
+    if (error) return fail(error); const who = f.who.value; f.text.value = ''; f.text.focus(); reload(); f.who.value = who;
+  };
+  box.querySelectorAll('[data-lchk]').forEach(b => b.onclick = async () => {
+    const x = lists.find(y => y.id === b.dataset.lchk); if (!x) return;
+    const done = !x.done; x.done = done; x.done_by = done ? me.id : null; renderLists();
+    const { error } = await sb.from('trip_lists').update({ done, done_by: x.done_by }).eq('id', x.id);
+    if (error) { x.done = !done; renderLists(); return fail(error); } render();
+  });
+  box.querySelectorAll('[data-lwho]').forEach(s => s.onchange = async () => { const { error } = await sb.from('trip_lists').update({ assignee: s.value || null }).eq('id', s.dataset.lwho); if (error) return fail(error); reload(); });
+  box.querySelectorAll('[data-ldel]').forEach(b => b.onclick = async () => {
+    const x = lists.find(y => y.id === b.dataset.ldel); if (!x) return;
+    const { error } = await sb.from('trip_lists').delete().eq('id', x.id); if (error) return fail(error);
+    reload(); toast(`Removed “${x.text}”`, async () => { const { id, ...rest } = x; await sb.from('trip_lists').insert({ ...rest }); reload(); });
+  });
+  const as = $('#addSugg'); if (as) as.onclick = async () => {
+    const picked = [...box.querySelectorAll('.lsugg input:checked')].map(i => i.value); if (!picked.length) return;
+    as.disabled = true; const base = Date.now() / 1e3;
+    const { error } = await sb.from('trip_lists').insert(picked.map((text, k) => ({ trip_id: t.id, list: listTab, text, assignee: null, pos: base + k })));
+    if (error) { as.disabled = false; return fail(error); }
+    toast(`Added ${picked.length} item${picked.length == 1 ? '' : 's'}`); reload();
+  };
+}
+
 // ── Collapsible day tiles (Whole trip view) ────────────────────────
 const openMem = {};
 function getOpen(tripId, days, td) {
@@ -814,7 +1019,7 @@ function dayTile(d, l, td, w, open) {
   return `<details class="dtile${d === td ? ' istoday' : ''}${l.length ? '' : ' empty-day'}" data-day="${esc(d)}"${open ? ' open' : ''}>
     <summary><div class="dhead"><div class="dbadge"><small>${fmt(d,{month:'short'})}</small><b>${fmt(d,{day:'numeric'})}</b></div>
       <div class="dh"><h2>${fmt(d,{weekday:'long'})}${d === td ? ' <span class="pill">Today</span>' : ''}</h2>${title ? `<p class="dtitle">${esc(title)}</p>` : (l.length ? '' : '<p class="dtitle">Free day</p>')}</div>
-      <div class="dmeta"><span class="dcount">${l.length ? `${l.length} plan${l.length == 1 ? '' : 's'}` : 'Nothing planned'}</span>${span ? `<span class="dspan">${span}</span>` : ''}</div>${chev}</div>
+      <div class="dmeta">${wxChip(d, true)}<span class="dcount">${l.length ? `${l.length} plan${l.length == 1 ? '' : 's'}` : 'Nothing planned'}</span>${span ? `<span class="dspan">${span}</span>` : ''}</div>${chev}</div>
       ${l.length ? `<div class="preview">${prev}</div>` : ''}</summary>
     <div class="dbody">${w ? `<div class="dtools"><button class="link" data-title="${esc(d)}">${title ? 'Rename day' : '+ Name this day'}</button>${w ? ` · <button class="link" data-add="${esc(d)}">+ Add a plan</button>` : ''}${l.some(i => i.lat != null) ? ` · <button class="link" data-mapday="${esc(d)}">View on map</button>` : ''}</div>` : ''}
       ${l.length ? `<ol class="tl">${list}</ol>` : `<p class="free">Nothing planned yet.</p>`}</div>
@@ -824,7 +1029,7 @@ function emptyBox(h, p, d) { return `<div class="empty"><strong>${h}</strong>${p
 function dayBlock(d, l, td, compact, w) {
   const title = cur()?.titles?.[d] || '';
   const sub = title ? `<p class="dtitle">${esc(title)}${w ? ` <button class="link" data-title="${esc(d)}">Edit</button>` : ''}</p>` : (w ? `<p class="dtitle"><button class="link" data-title="${esc(d)}">+ Name this day</button></p>` : '');
-  const head = `<div class="dhead${d === td ? ' istoday' : ''}"><div class="dbadge"><small>${fmt(d,{month:'short'})}</small><b>${fmt(d,{day:'numeric'})}</b></div><div class="dh"><h2>${fmt(d,{weekday:'long'})}${d === td ? ' <span class="pill">Today</span>' : ''}</h2>${sub}</div>${l.length ? `<span class="dcount">${l.length} plan${l.length == 1 ? '' : 's'}${l.some(i => i.lat != null) ? ` · <a href="#" data-mapday="${esc(d)}">Map</a>` : ''}</span>` : ''}</div>`;
+  const head = `<div class="dhead${d === td ? ' istoday' : ''}"><div class="dbadge"><small>${fmt(d,{month:'short'})}</small><b>${fmt(d,{day:'numeric'})}</b></div><div class="dh"><h2>${fmt(d,{weekday:'long'})}${d === td ? ' <span class="pill">Today</span>' : ''}${wxChip(d)}</h2>${sub}</div>${l.length ? `<span class="dcount">${l.length} plan${l.length == 1 ? '' : 's'}${l.some(i => i.lat != null) ? ` · <a href="#" data-mapday="${esc(d)}">Map</a>` : ''}</span>` : ''}</div>`;
   if (!l.length) return head + (compact ? `<p class="free">Nothing planned${w ? ` · <a href="#" data-add="${esc(d)}">add something</a>` : ''}</p>` : emptyBox('A free day', 'Nothing planned yet.', w ? d : undefined));
   return head + `<ol class="tl">${timeline(l, d, td)}</ol>`;
 }
@@ -841,7 +1046,7 @@ function card(i) {
 let lastListView = null;
 $('#vsw').addEventListener('click', e => {
   const b = e.target.closest('[data-vw]'); if (!b) return;
-  const to = b.dataset.vw, isList = view !== 'map' && view !== 'cal';
+  const to = b.dataset.vw, isList = !['map', 'cal', 'today'].includes(view);
   if (isList) lastListView = view;
   if (to === 'list') view = isList ? view : (lastListView || 'all');
   else { if (to === 'map' && isList && view && view !== 'all' && view !== 'ideas') mapDay = view; view = to; }
@@ -853,7 +1058,7 @@ function openSheet(id) { $(id).classList.add('open'); setTimeout(() => $(id).que
 function closeSheets() { document.querySelectorAll('.scrim').forEach(s => s.classList.remove('open')); }
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = closeSheets);
 document.querySelectorAll('.scrim').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
-document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#lightbox').hidden) closeLight(); else if (!$('#albumOv').hidden) closeAlbum(); else if (!$('#bookOv').hidden) closeBookings(); else if (!$('#plansOv').hidden) closePlans(); });
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#lightbox').hidden) closeLight(); else if (!$('#albumOv').hidden) closeAlbum(); else if (!$('#listsOv').hidden) closeLists(); else if (!$('#bookOv').hidden) closeBookings(); else if (!$('#plansOv').hidden) closePlans(); });
 
 // ── Photos (Supabase Storage bucket "photos": <trip id>/<plan id>-<random>.jpg) ──
 const photoUrl = p => p && /^[0-9a-f-]{36}\/[\w.-]+$/i.test(p) ? sb.storage.from('photos').getPublicUrl(p).data.publicUrl : '';
