@@ -41,8 +41,8 @@ let curId = null, view = null, editing = null, undoFn = null, channel = null;
 try { curId = localStorage.getItem('wp.trip'); } catch (e) {}
 
 const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{} });
-const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at, pos:r.pos });
-const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done, pos:i.pos ?? null });
+const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at, pos:r.pos, lat:r.lat ?? null, lng:r.lng ?? null });
+const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done, pos:i.pos ?? null, lat:i.lat ?? null, lng:i.lng ?? null });
 
 const cur = () => trips.find(t => t.id === curId) || null;
 const isOwner = t => !!t && t.owner === me?.id;
@@ -205,7 +205,7 @@ function render() {
   try { localStorage.setItem('wp.trip', curId); } catch (e) {}
   const t = cur(), w = canEdit(t), days = daysOf(t), its = items.filter(i => i.trip === curId), td = today();
   $('#tripSel').innerHTML = trips.map(x => `<option value="${esc(x.id)}"${x.id === curId ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
-  if (!view || (view !== 'all' && view !== 'ideas' && !days.includes(view))) view = days.includes(td) ? td : 'all';
+  if (!view || (view !== 'all' && view !== 'ideas' && view !== 'map' && !days.includes(view))) view = days.includes(td) ? td : 'all';
   $('#fab').hidden = !w;
 
   // ── Header stats ──
@@ -223,11 +223,12 @@ function render() {
 
   // ── Day navigation: chips on phones, sidebar on wide screens ──
   const chip = (id, top, big, dot, cls='') => `<button class="chip${view === id ? ' on' : ''}${cls}" data-v="${esc(id)}"><small>${top}</small><strong>${big}</strong>${dot ? '<i></i>' : ''}</button>`;
-  const strip = chip('all','Whole','trip',0) + days.map(d => chip(d, fmt(d,{weekday:'short'}), fmt(d,{day:'numeric'}), nDay(d), d === td ? ' today' : '')).join('') + chip('ideas','Ideas',ideas,0);
+  const strip = chip('all','Whole','trip',0) + days.map(d => chip(d, fmt(d,{weekday:'short'}), fmt(d,{day:'numeric'}), nDay(d), d === td ? ' today' : '')).join('') + chip('ideas','Ideas',ideas,0) + chip('map','Trip','Map',0,' mapchip');
   const srow = (id, num, mon, name, sub, n, cls='') => `<button class="srow${view === id ? ' on' : ''}${cls}" data-v="${esc(id)}"><span class="snum"><b>${num}</b><small>${mon}</small></span><span class="sx"><strong>${name}</strong><em>${sub}</em></span><span class="cnt">${n || ''}</span></button>`;
   const side = `<p class="sideh">Itinerary</p>` + srow('all', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>', '', 'Whole trip', `${days.length} days at a glance`, sched, ' all') +
     days.map(d => srow(d, fmt(d,{day:'numeric'}), fmt(d,{month:'short'}), fmt(d,{weekday:'long'}) + (d === td ? ' · Today' : ''), esc(t.titles?.[d] || (nDay(d) ? '' : 'Free day')), nDay(d), d === td ? ' today' : '')).join('') +
-    srow('ideas', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>', '', 'Ideas', 'Not on a day yet', ideas, ' all');
+    srow('ideas', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>', '', 'Ideas', 'Not on a day yet', ideas, ' all') +
+    srow('map', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg>', '', 'Map', 'Every stop, pinned', its.filter(i => i.lat != null).length, ' all');
 
   let body = '';
   if (view === 'all') {
@@ -235,6 +236,7 @@ function render() {
     body = `<div class="tilebar"><span>${days.length} days · tap a day to open it</span><span><button class="link" id="expAll">Expand all</button> · <button class="link" id="colAll">Collapse all</button></span></div>` +
       days.map(d => dayTile(d, its.filter(i => i.day === d).sort(byPos), td, w, openSet.has(d))).join('');
   }
+  else if (view === 'map') body = mapView(t, days, its);
   else if (view === 'ideas') { const l = its.filter(i => !i.day).sort(byPos); body = `<div class="dhead"><div class="dbadge idea">${svg('note')}</div><div class="dh"><h2>Ideas</h2><p class="dtitle">Not on a day yet. Tap one to schedule it.</p></div></div>` + (l.length ? `<ol class="tl">${l.map(card).join('')}</ol>` : emptyBox('No ideas saved', 'Park places you might visit here, then move them onto a day.', w ? '' : undefined)); }
   else body = dayBlock(view, its.filter(i => i.day === view).sort(byPos), td, false, w);
 
@@ -251,6 +253,8 @@ function render() {
   app.querySelectorAll('.card').forEach(b => b.onclick = e => { if (e.target.closest('a')) return; openItem(items.find(i => i.id === b.dataset.id)); });
   app.querySelectorAll('[data-title]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); openTitle(b.dataset.title); });
   app.querySelectorAll('details.dtile').forEach(dt => dt.addEventListener('toggle', () => { const o = getOpen(t.id, days, td); dt.open ? o.add(dt.dataset.day) : o.delete(dt.dataset.day); saveOpen(t.id, o); }));
+  app.querySelectorAll('[data-mapday]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); mapDay = b.dataset.mapday; view = 'map'; render(); window.scrollTo({ top: 0 }); });
+  if (view === 'map') initMap(t, days, its);
   const ea = $('#expAll'), ca = $('#colAll');
   if (ea) ea.onclick = () => { saveOpen(t.id, new Set(days)); render(); };
   if (ca) ca.onclick = () => { saveOpen(t.id, new Set()); render(); };
@@ -260,6 +264,111 @@ function render() {
   app.querySelectorAll('.paxp').forEach(x => x.onclick = () => openPax(t));
   const on = app.querySelector('.chip.on'); if (on) on.scrollIntoView({ inline:'center', block:'nearest' });
 }
+// ── Distances between stops ────────────────────────────────────────
+const hav = (a, b) => { const R = 6371, r = x => x * Math.PI / 180, dl = r(b.lat - a.lat), dn = r(b.lng - a.lng);
+  const h = Math.sin(dl/2)**2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dn/2)**2; return 2 * R * Math.asin(Math.sqrt(h)); };
+const fmtDist = km => { const mi = km * 0.621371; return mi < 0.1 ? `${Math.round(mi * 5280 / 10) * 10} ft` : `${mi < 10 ? mi.toFixed(1) : Math.round(mi)} mi`; };
+function legHtml(a, b) {
+  const km = hav(a, b), walkMin = Math.round(km * 1.3 / 4.8 * 60);
+  const dir = `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lng}&destination=${b.lat},${b.lng}&travelmode=${km <= 2.5 ? 'walking' : 'transit'}`;
+  const how = km < 0.05 ? 'Same spot' : km <= 2.5 ? `~${Math.max(1, walkMin)} min walk` : km <= 40 ? 'Transit or taxi' : 'Long trip — train or car';
+  return `<li class="leg${km > 2.5 ? ' far' : ''}"><span></span><span class="legline"></span><span class="legtxt"><b>${fmtDist(km)}</b> · ${how}${km >= 0.05 ? ` · <a href="${dir}" target="_blank" rel="noopener">Directions</a>` : ''}</span></li>`;
+}
+// Timeline for a day: cards, a "Now" marker today, and the distance between consecutive mapped stops.
+function timeline(l, d, td) {
+  let html = '', nowDone = d !== td, prev = null; const n = new Date(), nowT = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
+  for (const i of l) {
+    const here = i.lat != null && i.lng != null;
+    if (here && prev) { const km = hav(prev, i); if (km < 300 && !(prev.type === 'flight' && km > 100)) html += legHtml(prev, i); }
+    if (!nowDone && i.start && i.start > nowT) { html += `<li class="now" aria-label="Now"><b>Now</b><i></i></li>`; nowDone = true; }
+    html += card(i);
+    if (here) prev = i;
+  }
+  return html;
+}
+// Find coordinates for an address (OpenStreetMap Nominatim, then Photon as a fallback).
+async function geocode(q) {
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 6000);
+  try {
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=' + encodeURIComponent(q), { signal: ctl.signal, headers: { 'Accept-Language': 'en' } });
+    const j = await r.json(); if (j[0]) return { lat: +j[0].lat, lng: +j[0].lon };
+    const r2 = await fetch('https://photon.komoot.io/api/?limit=1&q=' + encodeURIComponent(q), { signal: ctl.signal });
+    const f = (await r2.json()).features?.[0]; if (f) return { lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] };
+  } catch (e) {} finally { clearTimeout(timer); }
+  return null;
+}
+
+// ── Map view ───────────────────────────────────────────────────────
+let mapDay = 'all', lmap = null, mapState = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (loadLeaflet.p) return loadLeaflet.p;
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
+  return loadLeaflet.p = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+}
+function mapView(t, days, its) {
+  if (mapDay !== 'all' && !days.includes(mapDay)) mapDay = 'all';
+  const pins = its.filter(i => i.day && i.lat != null && (mapDay === 'all' || i.day === mapDay)).sort((a, b) => a.day.localeCompare(b.day) || byPos(a, b));
+  const missing = its.filter(i => i.day && i.place && i.lat == null && (mapDay === 'all' || i.day === mapDay));
+  const fchip = (id, label) => `<button class="mchip${mapDay === id ? ' on' : ''}" data-mf="${esc(id)}">${label}</button>`;
+  const filters = fchip('all', 'All days') + days.map(d => its.some(i => i.day === d && i.lat != null) ? fchip(d, fmt(d, {weekday:'short', month:'short', day:'numeric'})) : '').join('');
+  let num = 0, lastDay = '';
+  const list = pins.map(i => { if (mapDay === 'all' && i.day !== lastDay) { lastDay = i.day; num = 0; } num++; return `<button class="mrow" data-pin="${esc(i.id)}"><span class="mnum ${ICON[i.type] ? i.type : 'note'}">${mapDay === 'all' ? '' : num}</span><span class="mx"><strong>${esc(i.title)}</strong><em>${mapDay === 'all' ? fmt(i.day, {weekday:'short', month:'short', day:'numeric'}) : ''}${i.start ? (mapDay === 'all' ? ' · ' : '') + esc(t12(i.start)) : ''}</em></span></button>`; }).join('');
+  const title = mapDay === 'all' ? 'Every stop' : `${fmt(mapDay, {weekday:'long', month:'long', day:'numeric'})}`;
+  const sub = mapDay !== 'all' && cur()?.titles?.[mapDay] ? `<p class="dtitle">${esc(cur().titles[mapDay])}</p>` : `<p class="dtitle">${pins.length} place${pins.length == 1 ? '' : 's'} on the map${mapDay === 'all' ? ' · pick a day to see its route' : ''}</p>`;
+  let total = 0; if (mapDay !== 'all') for (let k = 1; k < pins.length; k++) total += hav(pins[k-1], pins[k]);
+  return `<div class="dhead"><div class="dbadge idea map">${'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg>'}</div><div class="dh"><h2>${title}</h2>${sub}</div>${total ? `<span class="dcount">${fmtDist(total)} route</span>` : ''}</div>
+    <div class="mfilters">${filters}</div>
+    <div class="mapwrap"><div id="map" role="region" aria-label="Map of stops"><p class="status" style="padding:20px">Loading map…</p></div><div class="mlist">${list || '<p class="status" style="padding:12px">No mapped places yet.</p>'}</div></div>
+    ${missing.length ? `<p class="mmiss">${missing.length} place${missing.length == 1 ? ' isn’t' : 's aren’t'} on the map yet (${missing.slice(0, 3).map(i => esc(i.title)).join(', ')}${missing.length > 3 ? '…' : ''}). ${canEdit(t) ? '<button class="link" id="locate">Find them</button>' : ''}</p>` : ''}`;
+}
+async function initMap(t, days, its) {
+  app.querySelectorAll('[data-mf]').forEach(b => b.onclick = () => { mapDay = b.dataset.mf; mapState = null; render(); });
+  const loc = $('#locate'); if (loc) loc.onclick = async () => {
+    const todo = its.filter(i => i.day && i.place && i.lat == null && (mapDay === 'all' || i.day === mapDay));
+    loc.disabled = true; let found = 0;
+    for (const [k, i] of todo.entries()) {
+      loc.textContent = `Finding ${k + 1} of ${todo.length}…`;
+      const g = await geocode(i.place);
+      if (g) { found++; await sb.from('items').update({ lat: g.lat, lng: g.lng }).eq('id', i.id); }
+      await new Promise(r => setTimeout(r, 1100));   // be polite to the free geocoder
+    }
+    toast(`Placed ${found} of ${todo.length} on the map`); reload();
+  };
+  try { await loadLeaflet(); } catch (e) { const m = $('#map'); if (m) m.innerHTML = '<p class="status" style="padding:20px">The map couldn’t load. Check your connection.</p>'; return; }
+  const el = $('#map'); if (!el || view !== 'map') return;
+  el.innerHTML = '';
+  if (lmap) { try { mapState = { c: lmap.getCenter(), z: lmap.getZoom(), day: mapState?.day }; lmap.remove(); } catch (e) {} }
+  lmap = L.map(el, { zoomControl: true, scrollWheelZoom: true });
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>' }).addTo(lmap);
+  const pins = its.filter(i => i.day && i.lat != null && (mapDay === 'all' || i.day === mapDay)).sort((a, b) => a.day.localeCompare(b.day) || byPos(a, b));
+  const marks = {}; let num = 0, lastDay = '';
+  for (const i of pins) {
+    if (i.day !== lastDay) { lastDay = i.day; num = 0; } num++;
+    const tp = ICON[i.type] ? i.type : 'note';
+    const icon = L.divIcon({ className: '', html: `<span class="pin ${tp}${mapDay === 'all' ? ' small' : ''}">${mapDay === 'all' ? '' : num}</span>`, iconSize: mapDay === 'all' ? [16, 16] : [30, 30], iconAnchor: mapDay === 'all' ? [8, 8] : [15, 15] });
+    const m = L.marker([i.lat, i.lng], { icon, title: i.title }).addTo(lmap);
+    const pop = document.createElement('div'); pop.className = 'mpop';
+    const h = document.createElement('strong'); h.textContent = i.title; pop.appendChild(h);
+    const sm = document.createElement('span'); sm.textContent = fmt(i.day, {weekday:'short', month:'short', day:'numeric'}) + (i.start ? ' · ' + t12(i.start) : ''); pop.appendChild(sm);
+    const b = document.createElement('button'); b.className = 'link'; b.textContent = 'Open details'; b.onclick = () => openItem(i); pop.appendChild(b);
+    m.bindPopup(pop); marks[i.id] = m;
+  }
+  if (mapDay !== 'all' && pins.length > 1) L.polyline(pins.map(i => [i.lat, i.lng]), { color: '#0019a8', weight: 3, opacity: .7, dashArray: '6 8' }).addTo(lmap);
+  if (mapState && mapState.day === mapDay) lmap.setView(mapState.c, mapState.z);
+  else if (pins.length) {
+    // In "All days", frame where most stops are (ignore far-off airports at home).
+    let pts = pins.map(i => [i.lat, i.lng]);
+    if (mapDay === 'all' && pts.length > 4) { const mid = [...pts].sort((a, b) => a[0] - b[0])[pts.length >> 1], md = [...pts].sort((a, b) => a[1] - b[1])[pts.length >> 1]; const near = pts.filter(p => hav({lat:p[0], lng:p[1]}, {lat:mid[0], lng:md[1]}) < 150); if (near.length >= pts.length / 2) pts = near; }
+    lmap.fitBounds(pts, { padding: [36, 36], maxZoom: 16 });
+  } else lmap.setView([20, 0], 2);
+  mapState = { ...(mapState || {}), day: mapDay };
+  lmap.on('moveend', () => { mapState = { c: lmap.getCenter(), z: lmap.getZoom(), day: mapDay }; });
+  app.querySelectorAll('[data-pin]').forEach(b => b.onclick = () => { const m = marks[b.dataset.pin]; if (!m) return; lmap.setView(m.getLatLng(), Math.max(lmap.getZoom(), 15)); m.openPopup(); });
+  setTimeout(() => lmap && lmap.invalidateSize(), 50);
+}
+
 // ── Collapsible day tiles (Whole trip view) ────────────────────────
 const openMem = {};
 function getOpen(tripId, days, td) {
@@ -274,14 +383,13 @@ function dayTile(d, l, td, w, open) {
   const span = timed.length ? `${t12(timed[0])}${timed.length > 1 ? ' – ' + t12(timed[timed.length - 1]) : ''}` : '';
   const prev = l.slice(0, 4).map(i => `<span class="pv ${ICON[i.type] ? i.type : 'note'}"><i></i>${esc(i.title)}</span>`).join('') + (l.length > 4 ? `<span class="pvmore">+${l.length - 4} more</span>` : '');
   const chev = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  let list = '', nowDone = d !== td; const n = new Date(), nowT = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
-  for (const i of l) { if (!nowDone && i.start && i.start > nowT) { list += `<li class="now" aria-label="Now"><b>Now</b><i></i></li>`; nowDone = true; } list += card(i); }
+  const list = timeline(l, d, td);
   return `<details class="dtile${d === td ? ' istoday' : ''}${l.length ? '' : ' empty-day'}" data-day="${esc(d)}"${open ? ' open' : ''}>
     <summary><div class="dhead"><div class="dbadge"><small>${fmt(d,{month:'short'})}</small><b>${fmt(d,{day:'numeric'})}</b></div>
       <div class="dh"><h2>${fmt(d,{weekday:'long'})}${d === td ? ' <span class="pill">Today</span>' : ''}</h2>${title ? `<p class="dtitle">${esc(title)}</p>` : (l.length ? '' : '<p class="dtitle">Free day</p>')}</div>
       <div class="dmeta"><span class="dcount">${l.length ? `${l.length} plan${l.length == 1 ? '' : 's'}` : 'Nothing planned'}</span>${span ? `<span class="dspan">${span}</span>` : ''}</div>${chev}</div>
       ${l.length ? `<div class="preview">${prev}</div>` : ''}</summary>
-    <div class="dbody">${w ? `<div class="dtools"><button class="link" data-title="${esc(d)}">${title ? 'Rename day' : '+ Name this day'}</button>${w ? ` · <button class="link" data-add="${esc(d)}">+ Add a plan</button>` : ''}</div>` : ''}
+    <div class="dbody">${w ? `<div class="dtools"><button class="link" data-title="${esc(d)}">${title ? 'Rename day' : '+ Name this day'}</button>${w ? ` · <button class="link" data-add="${esc(d)}">+ Add a plan</button>` : ''}${l.some(i => i.lat != null) ? ` · <button class="link" data-mapday="${esc(d)}">View on map</button>` : ''}</div>` : ''}
       ${l.length ? `<ol class="tl">${list}</ol>` : `<p class="free">Nothing planned yet.</p>`}</div>
   </details>`;
 }
@@ -289,11 +397,9 @@ function emptyBox(h, p, d) { return `<div class="empty"><strong>${h}</strong>${p
 function dayBlock(d, l, td, compact, w) {
   const title = cur()?.titles?.[d] || '';
   const sub = title ? `<p class="dtitle">${esc(title)}${w ? ` <button class="link" data-title="${esc(d)}">Edit</button>` : ''}</p>` : (w ? `<p class="dtitle"><button class="link" data-title="${esc(d)}">+ Name this day</button></p>` : '');
-  const head = `<div class="dhead${d === td ? ' istoday' : ''}"><div class="dbadge"><small>${fmt(d,{month:'short'})}</small><b>${fmt(d,{day:'numeric'})}</b></div><div class="dh"><h2>${fmt(d,{weekday:'long'})}${d === td ? ' <span class="pill">Today</span>' : ''}</h2>${sub}</div>${l.length ? `<span class="dcount">${l.length} plan${l.length == 1 ? '' : 's'}</span>` : ''}</div>`;
+  const head = `<div class="dhead${d === td ? ' istoday' : ''}"><div class="dbadge"><small>${fmt(d,{month:'short'})}</small><b>${fmt(d,{day:'numeric'})}</b></div><div class="dh"><h2>${fmt(d,{weekday:'long'})}${d === td ? ' <span class="pill">Today</span>' : ''}</h2>${sub}</div>${l.length ? `<span class="dcount">${l.length} plan${l.length == 1 ? '' : 's'}${l.some(i => i.lat != null) ? ` · <a href="#" data-mapday="${esc(d)}">Map</a>` : ''}</span>` : ''}</div>`;
   if (!l.length) return head + (compact ? `<p class="free">Nothing planned${w ? ` · <a href="#" data-add="${esc(d)}">add something</a>` : ''}</p>` : emptyBox('A free day', 'Nothing planned yet.', w ? d : undefined));
-  let html = '', nowDone = d !== td; const n = new Date(), nowT = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
-  for (const i of l) { if (!nowDone && i.start && i.start > nowT) { html += `<li class="now" aria-label="Now"><b>Now</b><i></i></li>`; nowDone = true; } html += card(i); }
-  return head + `<ol class="tl">${html}</ol>`;
+  return head + `<ol class="tl">${timeline(l, d, td)}</ol>`;
 }
 function card(i) {
   const tp = ICON[i.type] ? i.type : 'note', t = cur();
@@ -336,6 +442,9 @@ $('#itemForm').onsubmit = async e => {
   if (!i.title) return;
   const was = editing; closeSheets();
   if (!was || was.day !== i.day || was.start !== i.start) i.pos = slotPos(i.day, i.start, was?.id); else i.pos = was.pos ?? null;
+  if (was && was.place === i.place) { i.lat = was.lat; i.lng = was.lng; }
+  else if (i.place) { const g = await geocode(i.place); i.lat = g?.lat ?? null; i.lng = g?.lng ?? null; }
+  else { i.lat = null; i.lng = null; }
   const q = was ? sb.from('items').update(itemToRow(i)).eq('id', was.id) : sb.from('items').insert(itemToRow(i));
   const { error } = await q;
   if (error) return fail(error);
