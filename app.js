@@ -1493,15 +1493,41 @@ $('#arcTrip').onclick = () => { const t = editing; if (!t) return; closeSheets()
 $('#acctTravels').onclick = () => { closeSheets(); openGlobe(); };
 
 const GEO_LIBS = ['https://cdn.jsdelivr.net/npm/d3-array@3.2.4/dist/d3-array.min.js', 'https://cdn.jsdelivr.net/npm/d3-geo@3.1.1/dist/d3-geo.min.js', 'https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js'];
-const WORLD = 'https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json';
+const WORLD = 'https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-50m.json', WORLD_LO = 'https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json';
+// the map data abbreviates some names and leaves out a few places worth counting
+const G_NAMES = { 'Bosnia and Herz.': 'Bosnia and Herzegovina', 'Central African Rep.': 'Central African Republic', 'Dem. Rep. Congo': 'DR Congo', 'Dominican Rep.': 'Dominican Republic', 'Eq. Guinea': 'Equatorial Guinea', 'S. Sudan': 'South Sudan', 'Solomon Is.': 'Solomon Islands', 'W. Sahara': 'Western Sahara', 'Falkland Is.': 'Falkland Islands', 'N. Cyprus': 'Northern Cyprus', 'Marshall Is.': 'Marshall Islands', 'N. Mariana Is.': 'Northern Mariana Islands', 'U.S. Virgin Is.': 'U.S. Virgin Islands', 'Pitcairn Is.': 'Pitcairn Islands', 'Cayman Is.': 'Cayman Islands', 'British Virgin Is.': 'British Virgin Islands', 'Turks and Caicos Is.': 'Turks and Caicos Islands', 'St. Vin. and Gren.': 'St. Vincent and the Grenadines', 'Cook Is.': 'Cook Islands', 'Wallis and Futuna Is.': 'Wallis and Futuna', 'St-Martin': 'Saint Martin', 'St-Barthélemy': 'Saint Barthélemy', 'Fr. Polynesia': 'French Polynesia', 'Faeroe Is.': 'Faroe Islands', 'Antigua and Barb.': 'Antigua and Barbuda', 'eSwatini': 'Eswatini', 'Macedonia': 'North Macedonia', 'Côte d\'Ivoire': 'Ivory Coast' };
+const G_SKIP = new Set(['Antarctica', 'Siachen Glacier', 'Ashmore and Cartier Is.', 'Heard I. and McDonald Is.', 'Fr. S. Antarctic Lands', 'Br. Indian Ocean Ter.', 'S. Geo. and the Is.', 'Indian Ocean Ter.']);
+// overseas parts drawn as part of a European country get their own name, so tapping France doesn't light up South America
+const G_SPLIT = {
+  France: ([x, y]) => x < -50 && y < 8 ? 'French Guiana' : x < -61.3 && y > 15.8 ? 'Guadeloupe' : x < -55 && y < 15.8 ? 'Martinique' : x < -55 ? 'Guadeloupe' : x > 50 ? 'Réunion' : x > 40 ? 'Mayotte' : null,
+  Netherlands: ([x]) => x < -50 ? 'Caribbean Netherlands' : null,
+  Norway: ([x, y]) => y > 74 ? 'Svalbard' : x < 0 ? 'Jan Mayen' : null,
+};
 let geo = null, gState = { rot: [20, -30], zoom: 1, flat: false, spin: true, hover: null, sel: null }, gRaf = null, tripGeo = {};
 const loadJs = src => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = no; document.head.appendChild(el); });
+function geoFeats(w) {
+  const feats = [];
+  for (const f of topojson.feature(w, w.objects.countries).features) {
+    const n0 = f.properties.name; if (G_SKIP.has(n0)) continue;
+    const name = G_NAMES[n0] || n0, split = G_SPLIT[n0];
+    if (split && f.geometry.type === 'MultiPolygon') {
+      const parts = new Map([[name, []]]);
+      for (const poly of f.geometry.coordinates) { const k = split(d3.geoCentroid({ type: 'Polygon', coordinates: poly })) || name; if (!parts.has(k)) parts.set(k, []); parts.get(k).push(poly); }
+      for (const [k, polys] of parts) if (polys.length) feats.push({ type: 'Feature', properties: { name: k }, geometry: { type: 'MultiPolygon', coordinates: polys } });
+    } else feats.push({ ...f, properties: { name } });
+  }
+  return feats;
+}
 async function loadGeo() {
   if (geo) return geo;
   for (const u of GEO_LIBS) await loadJs(u);
-  const w = await (await fetch(WORLD)).json();
-  const feats = topojson.feature(w, w.objects.countries).features.filter(f => f.properties.name !== 'Antarctica');
-  geo = { feats, borders: topojson.mesh(w, w.objects.countries, (a, b) => a !== b), grat: d3.geoGraticule10() };
+  // detailed shapes (every island nation) for tapping and counting; the light 110m set keeps the globe smooth while it moves
+  const [hi, lo] = await Promise.all([WORLD, WORLD_LO].map(u => fetch(u).then(r => r.json())));
+  const feats = geoFeats(hi);
+  for (const f of feats) { f.c = d3.geoCentroid(f); f.tiny = d3.geoArea(f) < 1e-4; f.b = d3.geoBounds(f); }
+  feats.sort((a, b) => a.properties.name.localeCompare(b.properties.name));
+  const loF = geoFeats(lo), loN = new Set(loF.map(f => f.properties.name));
+  geo = { feats, lo: [...loF, ...feats.filter(f => !loN.has(f.properties.name))], borders: topojson.mesh(hi, hi.objects.countries, (a, b) => a !== b), bordersLo: topojson.mesh(lo, lo.objects.countries, (a, b) => a !== b), grat: d3.geoGraticule10() };
   return geo;
 }
 // countries a trip touched, from where its plans are (flights aside)
@@ -1511,11 +1537,13 @@ function tripPlaces(t) {
   if (tripGeo[t.id]?.sig === sig) return tripGeo[t.id];
   const seen = new Map();
   for (const p of pts) { const key = p.lat.toFixed(1) + ',' + p.lng.toFixed(1); if (seen.has(key)) continue;
-    const f = geo.feats.find(f => d3.geoContains(f, [p.lng, p.lat])); seen.set(key, f?.properties.name || null); }
+    seen.set(key, featAt([p.lng, p.lat])?.properties.name || null); }
   const countries = [...new Set([...seen.values()].filter(Boolean))];
   const c = pts.length ? [median(pts.map(i => i.lng)), median(pts.map(i => i.lat))] : null;
   return tripGeo[t.id] = { sig, countries, center: c };
 }
+const inB = (b, [x, y]) => y >= b[0][1] - .1 && y <= b[1][1] + .1 && (b[0][0] <= b[1][0] ? x >= b[0][0] - .1 && x <= b[1][0] + .1 : x >= b[0][0] - .1 || x <= b[1][0] + .1);
+const featAt = ll => geo.feats.find(f => inB(f.b, ll) && d3.geoContains(f, ll));
 const myVisited = () => new Set([...trips.filter(t => t.end < today() || t.archived).flatMap(t => tripPlaces(t).countries), ...(me.visited || [])]);
 async function openGlobe() {
   $('#globeOv').hidden = false; document.body.classList.add('ovopen');
@@ -1526,7 +1554,7 @@ async function openGlobe() {
 function closeGlobe() { $('#globeOv').hidden = true; cancelAnimationFrame(gRaf); gRaf = null; if ($('#plansOv').hidden && $('#bookOv').hidden && $('#albumOv').hidden && $('#listsOv').hidden) document.body.classList.remove('ovopen'); }
 $('#globeOv').addEventListener('click', e => { if (e.target.id === 'globeOv' || e.target.closest('[data-closegl]')) closeGlobe(); });
 function gProj(W, H) {
-  const p = gState.flat ? d3.geoNaturalEarth1() : d3.geoOrthographic().clipAngle(90);
+  const p = (gState.flat ? d3.geoNaturalEarth1() : d3.geoOrthographic().clipAngle(90)).precision(2);
   if (gState.flat) { p.fitSize([W - 20, H - 20], { type: 'Sphere' }); p.scale(p.scale() * gState.zoom).translate([W / 2 + (gState.pan?.[0] || 0), H / 2 + (gState.pan?.[1] || 0)]); }
   else p.scale(Math.min(W, H) / 2 * .9 * gState.zoom).translate([W / 2, H / 2]).rotate([gState.rot[0], gState.rot[1]]);
   return p;
@@ -1538,20 +1566,42 @@ function drawGlobe() {
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   const dark = matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset.theme !== 'light' || document.documentElement.dataset.theme === 'dark';
   const p = gProj(W, H), path = d3.geoPath(p, c), vis = myVisited(), up = new Set(trips.filter(t => !(t.end < today() || t.archived)).flatMap(t => tripPlaces(t).countries));
-  c.beginPath(); path({ type: 'Sphere' }); c.fillStyle = dark ? '#0b1d3a' : '#cfe3f7'; c.fill();
-  c.beginPath(); path(geo.grat); c.strokeStyle = dark ? 'rgba(255,255,255,.07)' : 'rgba(0,25,168,.08)'; c.lineWidth = .7; c.stroke();
-  for (const f of geo.feats) {
-    const n = f.properties.name;
-    c.beginPath(); path(f);
-    c.fillStyle = vis.has(n) ? '#dc241f' : up.has(n) ? '#6f86ff' : (dark ? '#2a3240' : '#f5f3ee');
-    if (gState.hover === n) c.fillStyle = vis.has(n) ? '#ef4444' : (dark ? '#3a4558' : '#e7e3d8');
-    c.fill();
+  // the detailed map is slow to draw, so keep the last one and reuse it while only the hover changes
+  const hiRes = !gState.spin && gState.zoom >= 1.4 && performance.now() - gMoved > 180;
+  const key = [W, H, dpr, dark, hiRes, gState.flat, gState.zoom, ...gState.rot, ...(gState.pan || []), [...vis].join(), [...up].join()].join('|');
+  if (!hiRes || gBase?.key !== key) {
+    const base = hiRes ? (gBase?.cv || document.createElement('canvas')) : null, b = base ? base.getContext('2d') : c;
+    if (base) { base.width = W * dpr; base.height = H * dpr; b.setTransform(dpr, 0, 0, dpr, 0, 0); }
+    const bp = d3.geoPath(p, b);
+    b.beginPath(); bp({ type: 'Sphere' }); b.fillStyle = dark ? '#0b1d3a' : '#cfe3f7'; b.fill();
+    b.beginPath(); bp(geo.grat); b.strokeStyle = dark ? 'rgba(255,255,255,.07)' : 'rgba(0,25,168,.08)'; b.lineWidth = .7; b.stroke();
+    // one path per colour is far quicker than filling 240 countries one by one
+    const groups = new Map();
+    for (const f of hiRes ? geo.feats : geo.lo) {
+      const n = f.properties.name, col = vis.has(n) ? '#dc241f' : up.has(n) ? '#6f86ff' : (dark ? '#2a3240' : '#f5f3ee');
+      if (!groups.has(col)) groups.set(col, []); groups.get(col).push(f);
+    }
+    for (const [col, fs] of groups) { b.beginPath(); for (const f of fs) bp(f); b.fillStyle = col; b.fill(); }
+    b.beginPath(); bp(hiRes ? geo.borders : geo.bordersLo); b.strokeStyle = dark ? 'rgba(255,255,255,.25)' : 'rgba(30,40,60,.25)'; b.lineWidth = .6; b.stroke();
+    b.beginPath(); bp({ type: 'Sphere' }); b.strokeStyle = dark ? 'rgba(255,255,255,.25)' : 'rgba(0,25,168,.25)'; b.lineWidth = 1.2; b.stroke();
+    gBase = base ? { cv: base, key } : gBase;
   }
-  c.beginPath(); path(geo.borders); c.strokeStyle = dark ? 'rgba(255,255,255,.25)' : 'rgba(30,40,60,.25)'; c.lineWidth = .6; c.stroke();
-  c.beginPath(); path({ type: 'Sphere' }); c.strokeStyle = dark ? 'rgba(255,255,255,.25)' : 'rgba(0,25,168,.25)'; c.lineWidth = 1.2; c.stroke();
+  if (hiRes) { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(gBase.cv, 0, 0); c.restore(); }
+  const hf = gState.hover && (hiRes ? geo.feats : geo.lo).find(f => f.properties.name === gState.hover);
+  if (hf) { const n = hf.properties.name; c.beginPath(); path(hf); c.fillStyle = vis.has(n) ? '#ef4444' : up.has(n) ? '#8a9dff' : (dark ? '#3a4558' : '#e7e3d8'); c.fill(); c.strokeStyle = dark ? 'rgba(255,255,255,.4)' : 'rgba(30,40,60,.4)'; c.lineWidth = .8; c.stroke(); }
+  const centre = p.invert ? p.invert([W / 2, H / 2]) : null;
+  // tiny countries and islands are a few pixels wide, so give each a dot you can see and tap
+  gDots = [];
+  for (const f of geo.feats) {
+    if (!f.tiny || (!gState.flat && centre && d3.geoDistance(f.c, centre) > Math.PI / 2 - .02)) continue;
+    const n = f.properties.name, [x, y] = p(f.c), on = vis.has(n) || up.has(n), hv = gState.hover === n;
+    c.beginPath(); c.arc(x, y, on || hv ? 4.5 : 3, 0, Math.PI * 2);
+    c.fillStyle = vis.has(n) ? '#dc241f' : up.has(n) ? '#6f86ff' : (dark ? 'rgba(255,255,255,.35)' : 'rgba(30,40,60,.28)'); c.fill();
+    if (on || hv) { c.lineWidth = 1.5; c.strokeStyle = dark ? '#0b1d3a' : '#fff'; c.stroke(); }
+    gDots.push({ x, y, n });
+  }
   // trip pins
   gPins = [];
-  const centre = p.invert ? p.invert([W / 2, H / 2]) : null;
   for (const t of trips) {
     const g = tripPlaces(t); if (!g.center) continue;
     if (!gState.flat && centre && d3.geoDistance(g.center, centre) > Math.PI / 2 - .05) continue;
@@ -1561,7 +1611,9 @@ function drawGlobe() {
     gPins.push({ x, y, t });
   }
 }
-let gPins = [];
+let gPins = [], gDots = [], gMoved = 0, gSettle = null, gBase = null;
+// while the globe moves, draw the light shapes; once it rests, redraw once in full detail
+function gBump() { gMoved = performance.now(); clearTimeout(gSettle); gSettle = setTimeout(drawGlobe, 200); }
 function initGlobe() {
   const cv = $('#globeCv'), tip = $('#globeTip');
   if (!cv.dataset.wired) {
@@ -1570,15 +1622,17 @@ function initGlobe() {
     let down = null, moved = false;
     const hit = e => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, p = gProj(cv.clientWidth, cv.clientHeight);
       const pin = gPins.find(q => Math.hypot(q.x - x, q.y - y) < 12); if (pin) return { pin };
-      const ll = p.invert([x, y]); if (!ll || isNaN(ll[0])) return {};
+      let dot = null, dd = 9; for (const q of gDots) { const d = Math.hypot(q.x - x, q.y - y); if (d < dd) { dd = d; dot = q; } }
+      if (dot && dd < 6) return { country: dot.n, x, y };
+      const ll = p.invert([x, y]); if (!ll || isNaN(ll[0])) return dot ? { country: dot.n, x, y } : {};
       if (!gState.flat && d3.geoDistance(ll, p.invert([cv.clientWidth / 2, cv.clientHeight / 2])) > Math.PI / 2) return {};
-      const f = geo.feats.find(f => d3.geoContains(f, ll)); return { country: f?.properties.name, x, y }; };
+      const f = featAt(ll); return { country: f?.properties.name || dot?.n, x, y }; };
     cv.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, rot: [...gState.rot], pan: [...(gState.pan || [0, 0])] }; moved = false; gState.spin = false; cv.setPointerCapture(e.pointerId); });
     cv.addEventListener('pointermove', e => {
       if (down) { const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.hypot(dx, dy) > 4) moved = true;
         if (gState.flat) gState.pan = [down.pan[0] + dx, down.pan[1] + dy];
         else { const k = 70 / (Math.min(cv.clientWidth, cv.clientHeight) / 2 * gState.zoom); gState.rot = [down.rot[0] + dx * k * 2.6, Math.max(-85, Math.min(85, down.rot[1] - dy * k * 2.6))]; }
-        drawGlobe(); return; }
+        gBump(); drawGlobe(); return; }
       const h = hit(e); const name = h.pin ? h.pin.t.name : h.country || null;
       if (name !== tip.dataset.n) { tip.dataset.n = name || ''; tip.textContent = name ? (h.pin ? `${name} · ${fmt(h.pin.t.start, {month:'short', year:'numeric'})}` : name + (myVisited().has(name) ? ' · visited' : '')) : ''; }
       tip.hidden = !name; if (name) { tip.style.left = (h.pin ? h.pin.x : h.x) + 'px'; tip.style.top = (h.pin ? h.pin.y : h.y) + 'px'; }
@@ -1589,9 +1643,9 @@ function initGlobe() {
       if (h.pin) { gState.sel = h.pin.t.id; renderGlobeList(); document.querySelector(`[data-gtrip="${h.pin.t.id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); drawGlobe(); }
       else if (h.country) toggleVisited(h.country); });
     cv.addEventListener('pointerleave', () => { $('#globeTip').hidden = true; if (gState.hover) { gState.hover = null; drawGlobe(); } });
-    cv.addEventListener('wheel', e => { e.preventDefault(); gState.spin = false; gState.zoom = Math.max(.8, Math.min(8, gState.zoom * (e.deltaY < 0 ? 1.12 : .89))); drawGlobe(); }, { passive: false });
-    $('#gZoomIn').onclick = () => { gState.spin = false; gState.zoom = Math.min(8, gState.zoom * 1.4); drawGlobe(); };
-    $('#gZoomOut').onclick = () => { gState.zoom = Math.max(.8, gState.zoom / 1.4); drawGlobe(); };
+    cv.addEventListener('wheel', e => { e.preventDefault(); gState.spin = false; gState.zoom = Math.max(.8, Math.min(8, gState.zoom * (e.deltaY < 0 ? 1.12 : .89))); gBump(); drawGlobe(); }, { passive: false });
+    $('#gZoomIn').onclick = () => { gState.spin = false; gState.zoom = Math.min(8, gState.zoom * 1.4); gBump(); drawGlobe(); };
+    $('#gZoomOut').onclick = () => { gState.zoom = Math.max(.8, gState.zoom / 1.4); gBump(); drawGlobe(); };
     $('#gFlat').onclick = () => { gState.flat = !gState.flat; gState.pan = [0, 0]; gState.zoom = 1; $('#gFlat').textContent = gState.flat ? 'Globe' : 'Flat map'; drawGlobe(); };
   }
   const tick = () => { if ($('#globeOv').hidden) return; if (gState.spin && !gState.flat && !matchMedia('(prefers-reduced-motion: reduce)').matches) { gState.rot[0] += .12; drawGlobe(); } gRaf = requestAnimationFrame(tick); };
@@ -1603,7 +1657,7 @@ function flyTo(ll) {
   const from = [...gState.rot], to = [-ll[0], -ll[1]], z0 = gState.zoom, z1 = Math.max(z0, 2.2), t0 = performance.now();
   if (to[0] - from[0] > 180) from[0] += 360; if (from[0] - to[0] > 180) from[0] -= 360;
   const step = now => { const k = Math.min(1, (now - t0) / 900), e = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-    gState.rot = [from[0] + (to[0] - from[0]) * e, from[1] + (to[1] - from[1]) * e]; gState.zoom = z0 + (z1 - z0) * e; drawGlobe(); if (k < 1) requestAnimationFrame(step); };
+    gState.rot = [from[0] + (to[0] - from[0]) * e, from[1] + (to[1] - from[1]) * e]; gState.zoom = z0 + (z1 - z0) * e; gBump(); drawGlobe(); if (k < 1) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
 async function toggleVisited(name) {
@@ -1626,12 +1680,19 @@ function renderGlobeList() {
       <div class="gtacts"><button class="ghost sm" data-gopen="${esc(t.id)}">Open</button>${w ? `<button class="ghost sm" data-garc="${esc(t.id)}">${t.archived ? 'Restore' : 'Archive'}</button>` : ''}</div></div>`; };
   const manual = (me.visited || []).filter(n => !trips.some(t => (t.end < td || t.archived) && tripPlaces(t).countries.includes(n))).sort();
   $('#globeList').innerHTML = `${upc.length ? `<h3>Upcoming & current</h3>${upc.map(row).join('')}` : ''}<h3>Past & archived</h3>${past.length ? past.map(row).join('') : '<p class="tag" style="white-space:normal">Trips you’ve finished or archived show up here, and their countries light up on the globe.</p>'}
-    <h3>Also visited</h3>${manual.length ? `<div class="gman">${manual.map(n => `<button class="pc on" data-unvisit="${esc(n)}">${esc(n)} ×</button>`).join('')}</div>` : ''}<p class="tag" style="white-space:normal;margin-top:6px">Tap any country on the globe to mark places you went before Waypoint.</p>`;
+    <h3>Also visited</h3>${manual.length ? `<div class="gman">${manual.map(n => `<button class="pc on" data-unvisit="${esc(n)}">${esc(n)} ×</button>`).join('')}</div>` : ''}<form class="gadd" id="gAdd"><input id="gAddIn" list="gCountries" placeholder="Add a country or island…" autocomplete="off" aria-label="Add a country you've visited"><button class="ghost sm">Add</button></form>
+    <datalist id="gCountries">${geo.feats.map(f => `<option value="${esc(f.properties.name)}">`).join('')}</datalist>
+    <p class="tag" style="white-space:normal;margin-top:6px">Tap any country on the globe, or type one above, to mark places you went before Waypoint. Small islands show as dots.</p>`;
   const L = $('#globeList');
   L.querySelectorAll('[data-fly]').forEach(b => b.onclick = () => { const t = trips.find(x => x.id === b.dataset.fly); gState.sel = t.id; renderGlobeList(); flyTo(tripPlaces(t).center); });
   L.querySelectorAll('[data-gopen]').forEach(b => b.onclick = () => { const t = trips.find(x => x.id === b.dataset.gopen); curId = t.id; openArchived = !!t.archived; view = null; closeGlobe(); render(); window.scrollTo({ top: 0 }); });
   L.querySelectorAll('[data-garc]').forEach(b => b.onclick = () => { const t = trips.find(x => x.id === b.dataset.garc); setArchived(t, !t.archived).then(() => { renderGlobeList(); drawGlobe(); }); });
   L.querySelectorAll('[data-unvisit]').forEach(b => b.onclick = () => toggleVisited(b.dataset.unvisit));
+  $('#gAdd').onsubmit = e => { e.preventDefault(); const q = $('#gAddIn').value.trim().toLowerCase(); if (!q) return;
+    const f = geo.feats.find(f => f.properties.name.toLowerCase() === q) || geo.feats.find(f => f.properties.name.toLowerCase().startsWith(q));
+    if (!f) return toast(`Couldn't find “${$('#gAddIn').value.trim()}” on the map`);
+    const n = f.properties.name; if (!myVisited().has(n)) toggleVisited(n); else toast(`${n} is already marked`);
+    flyTo(f.c); };
 }
 
 // ── All plans: one compact, clickable list that fits the screen ────

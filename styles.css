@@ -720,3 +720,5 @@ body.ovopen{overflow:hidden}
 .gtacts{display:flex;gap:6px}
 .gman{display:flex;flex-wrap:wrap;gap:6px}
 @media(max-width:860px){.gbody{grid-template-columns:minmax(0,1fr);grid-template-rows:min(62vh,520px) auto;overflow:auto}.glist{border-left:0;border-top:1px solid var(--line);overflow:visible}.gstage{min-height:360px}}
+.gadd{display:flex;gap:6px;margin-top:10px}
+.gadd input{flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line,#d9dce3);border-radius:10px;font:inherit;background:var(--bg);color:inherit}
