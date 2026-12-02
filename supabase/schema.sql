@@ -43,6 +43,10 @@ create table if not exists public.items (
   created_at  timestamptz not null default now()
 );
 
+-- Added Dec 2026: day titles and manual order within a day
+alter table public.trips add column if not exists day_titles jsonb not null default '{}'::jsonb;
+alter table public.items add column if not exists pos double precision;
+
 create index if not exists items_trip_idx on public.items(trip_id);
 create index if not exists members_email_idx on public.trip_members(email);
 

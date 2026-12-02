@@ -94,3 +94,6 @@ textarea{min-height:84px;resize:vertical}
 .addmem{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px}
 @media(max-width:480px){.addmem{grid-template-columns:minmax(0,1fr) auto}.addmem button{grid-column:1/-1}}
 .badge{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--mute);white-space:nowrap}
+
+.dtitle{margin:0 0 4px;color:var(--mute);font-size:16px;font-style:italic}
+.link{background:none;border:0;color:var(--blue);font:inherit;font-style:normal;font-size:14px;font-weight:500;padding:4px 2px;min-height:32px}

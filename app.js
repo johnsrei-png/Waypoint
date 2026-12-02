@@ -40,14 +40,23 @@ let me = null, trips = [], items = [], members = [], loaded = false;
 let curId = null, view = null, editing = null, undoFn = null, channel = null;
 try { curId = localStorage.getItem('wp.trip'); } catch (e) {}
 
-const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'' });
-const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at });
-const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done });
+const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{} });
+const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at, pos:r.pos });
+const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done, pos:i.pos ?? null });
 
 const cur = () => trips.find(t => t.id === curId) || null;
 const isOwner = t => !!t && t.owner === me?.id;
 const canEdit = t => !!t && (isOwner(t) || members.some(m => m.trip_id === t.id && m.email === me?.email && m.role === 'editor'));
 const byTime = (a, b) => (a.start||'99') < (b.start||'99') ? -1 : (a.start||'99') > (b.start||'99') ? 1 : String(a.created).localeCompare(String(b.created));
+const byPos = (a, b) => ((a.pos ?? 1e9) - (b.pos ?? 1e9)) || byTime(a, b);
+const dayList = (day, exceptId) => items.filter(i => i.trip === curId && (i.day||'') === (day||'') && i.id !== exceptId).sort(byPos);
+// Where a plan lands in a day: by its start time among timed plans, or at the end if untimed.
+function slotPos(day, start, exceptId) {
+  const l = dayList(day, exceptId), p = i => i.pos ?? (l.indexOf(i) + 1);
+  if (!l.length) return 1;
+  if (start) { const k = l.findIndex(i => i.start && i.start > start); if (k === 0) return p(l[0]) - 1; if (k > 0) return (p(l[k-1]) + p(l[k])) / 2; }
+  return p(l[l.length-1]) + 1;
+}
 
 function toast(msg, undo) {
   $('#toastT').textContent = msg; undoFn = undo || null; $('#toastU').hidden = !undo;
@@ -152,21 +161,23 @@ function render() {
   const strip = chip('all','Whole','trip',0) + days.map(d => chip(d, fmt(d,{weekday:'short'}), fmt(d,{day:'numeric'}), its.some(i => i.day === d), d === td ? ' today' : '')).join('') + chip('ideas','Ideas',ideas,0);
 
   let body = '';
-  if (view === 'all') body = days.map(d => dayBlock(d, its.filter(i => i.day === d).sort(byTime), td, true, w)).join('');
-  else if (view === 'ideas') { const l = its.filter(i => !i.day).sort(byTime); body = `<h2>Ideas <span>Not on a day yet. Tap one to schedule it.</span></h2>` + (l.length ? `<ol class="tl">${l.map(card).join('')}</ol>` : emptyBox('No ideas saved', 'Park places you might visit here, then move them onto a day.', w ? '' : undefined)); }
-  else body = dayBlock(view, its.filter(i => i.day === view).sort(byTime), td, false, w);
+  if (view === 'all') body = days.map(d => dayBlock(d, its.filter(i => i.day === d).sort(byPos), td, true, w)).join('');
+  else if (view === 'ideas') { const l = its.filter(i => !i.day).sort(byPos); body = `<h2>Ideas <span>Not on a day yet. Tap one to schedule it.</span></h2>` + (l.length ? `<ol class="tl">${l.map(card).join('')}</ol>` : emptyBox('No ideas saved', 'Park places you might visit here, then move them onto a day.', w ? '' : undefined)); }
+  else body = dayBlock(view, its.filter(i => i.day === view).sort(byPos), td, false, w);
 
   app.innerHTML = `<section class="hero"><h1>${esc(t.name)}</h1><div class="meta">${t.place ? `<span><b>${esc(t.place)}</b></span>` : ''}<span>${fmt(t.start,{month:'short',day:'numeric'})} – ${fmt(t.end,{month:'short',day:'numeric',year:'numeric'})}</span><span>${sched} planned · ${ideas} ideas</span>${cost ? `<span>Est. <b>${esc(money(cost, t.cur))}</b></span>` : ''}${count}${role}${w ? '<button class="ghost" id="editTrip" style="min-height:32px;padding:0 10px">' + (isOwner(t) ? 'Edit & share' : 'Edit trip') + '</button>' : ''}</div></section><nav class="days" aria-label="Days">${strip}</nav>${body}`;
 
   app.querySelectorAll('.chip').forEach(b => b.onclick = () => { view = b.dataset.v; render(); window.scrollTo({top:0}); });
   app.querySelectorAll('.card').forEach(b => b.onclick = e => { if (e.target.closest('a')) return; openItem(items.find(i => i.id === b.dataset.id)); });
+  app.querySelectorAll('[data-title]').forEach(b => b.onclick = () => openTitle(b.dataset.title));
   app.querySelectorAll('[data-add]').forEach(b => b.onclick = e => { e.preventDefault(); openItem(null, b.dataset.add); });
   const et = $('#editTrip'); if (et) et.onclick = () => openTrip(t);
   const on = app.querySelector('.chip.on'); if (on) on.scrollIntoView({ inline:'center', block:'nearest' });
 }
 function emptyBox(h, p, d) { return `<div class="empty"><strong>${h}</strong>${p}${d !== undefined ? `<div style="margin-top:12px"><button class="ghost" data-add="${esc(d)}">+ Add something</button></div>` : ''}</div>`; }
 function dayBlock(d, l, td, compact, w) {
-  const head = `<h2>${fmt(d,{weekday:'long'})} <span>${fmt(d,{month:'long',day:'numeric'})}${d === td ? ' · Today' : ''}</span></h2>`;
+  const title = cur()?.titles?.[d] || '';
+  const head = `<h2>${fmt(d,{weekday:'long'})} <span>${fmt(d,{month:'long',day:'numeric'})}${d === td ? ' · Today' : ''}</span></h2>` + (title ? `<p class="dtitle">${esc(title)}${w ? ` <button class="link" data-title="${esc(d)}">Edit</button>` : ''}</p>` : (w && !compact ? `<p class="dtitle"><button class="link" data-title="${esc(d)}">+ Name this day</button></p>` : ''));
   if (!l.length) return head + (compact ? `<p class="tag" style="margin:4px 0 0">Nothing planned${w ? ` · <a href="#" data-add="${esc(d)}" style="color:var(--blue)">add</a>` : ''}</p>` : emptyBox('A free day', 'Nothing planned yet.', w ? d : undefined));
   let html = '', nowDone = d !== td; const n = new Date(), nowT = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
   for (const i of l) { if (!nowDone && i.start && i.start > nowT) { html += `<li class="now" aria-label="Now"><b>Now</b><i></i></li>`; nowDone = true; } html += card(i); }
@@ -198,6 +209,7 @@ function openItem(i, day) {
   f.day.value = v.day ?? ''; f.done.checked = !!v.done;
   f.querySelector(`input[name=type][value="${ICON[v.type] ? v.type : 'note'}"]`).checked = true;
   $('#delItem').hidden = !i || !w;
+  $('#moveBox').hidden = !i || !w;
   f.querySelector('[type=submit]').hidden = !w;
   [...f.elements].forEach(el => { if (!el.hasAttribute('data-close')) el.disabled = !w; });
   openSheet('#itemScrim');
@@ -210,6 +222,7 @@ $('#itemForm').onsubmit = async e => {
   const i = { trip:curId, type:f.type.value, title:f.title.value.trim(), day:f.day.value, start:f.start.value, end:f.end.value, place:f.place.value.trim(), conf:f.conf.value.trim(), cost:f.cost.value.replace(/[^0-9.]/g,''), link:f.link.value.trim(), notes:f.notes.value.trim(), done:f.done.checked };
   if (!i.title) return;
   const was = editing; closeSheets();
+  if (!was || was.day !== i.day || was.start !== i.start) i.pos = slotPos(i.day, i.start, was?.id); else i.pos = was.pos ?? null;
   const q = was ? sb.from('items').update(itemToRow(i)).eq('id', was.id) : sb.from('items').insert(itemToRow(i));
   const { error } = await q;
   if (error) return fail(error);
@@ -289,6 +302,44 @@ function renderShare(t) {
     toast('Shared with ' + email); reload();
   };
 }
+
+// ── Reorder within a day ───────────────────────────────────────────
+async function move(dir) {
+  const it = editing; if (!it) return;
+  const l = dayList(it.day), k = l.findIndex(x => x.id === it.id), j = k + dir;
+  if (k < 0 || j < 0 || j >= l.length) { toast(dir < 0 ? 'Already first' : 'Already last'); return; }
+  // give every item in the day a clean 1..n position, then swap the two
+  const order = l.map(x => x.id); [order[k], order[j]] = [order[j], order[k]];
+  closeSheets();
+  for (let n = 0; n < order.length; n++) {
+    const x = l.find(y => y.id === order[n]);
+    if (x.pos === n + 1) continue;
+    const { error } = await sb.from('items').update({ pos: n + 1 }).eq('id', x.id);
+    if (error) return fail(error);
+  }
+  reload();
+}
+$('#moveUp').onclick = () => move(-1);
+$('#moveDown').onclick = () => move(1);
+
+// ── Day titles ─────────────────────────────────────────────────────
+let titleDay = null;
+function openTitle(d) {
+  titleDay = d; const t = cur();
+  $('#titleH').textContent = 'Name ' + fmt(d, {weekday:'long', month:'short', day:'numeric'});
+  $('#titleForm').title.value = t?.titles?.[d] || '';
+  openSheet('#titleScrim');
+}
+$('#titleForm').onsubmit = async e => {
+  e.preventDefault();
+  const t = cur(); if (!t || !titleDay) return;
+  const titles = { ...(t.titles || {}) }, v = e.target.title.value.trim();
+  if (v) titles[titleDay] = v; else delete titles[titleDay];
+  closeSheets();
+  const { error } = await sb.from('trips').update({ day_titles: titles }).eq('id', t.id);
+  if (error) return fail(error);
+  reload();
+};
 
 setInterval(() => { if (me && view === today() && !document.querySelector('.scrim.open')) render(); }, 60000);
 })();

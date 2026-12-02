@@ -39,6 +39,7 @@
     <label>Link<input name="link" type="url" placeholder="https://…"></label>
     <label>Notes<textarea name="notes" maxlength="2000"></textarea></label>
     <label class="chk"><input type="checkbox" name="done"> Done</label>
+    <div class="acts" id="moveBox" hidden><button class="ghost" type="button" id="moveUp" data-close-skip>↑ Move earlier</button><button class="ghost" type="button" id="moveDown" data-close-skip>↓ Move later</button></div>
     <div class="acts"><button class="primary" type="submit">Save</button><button class="ghost" type="button" data-close>Cancel</button><button class="danger" type="button" id="delItem" hidden>Delete</button></div>
   </form>
 </div></div>
@@ -53,6 +54,14 @@
     <div class="acts"><button class="primary" type="submit">Save trip</button><button class="ghost" type="button" data-close>Cancel</button><button class="danger" type="button" id="delTrip" hidden>Delete trip</button></div>
   </form>
   <div class="share" id="shareBox" hidden></div>
+</div></div>
+
+<div class="scrim" id="titleScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="titleH">
+  <h2 id="titleH">Name this day</h2>
+  <form class="f" id="titleForm">
+    <label>Day title<input name="title" maxlength="120" placeholder="e.g. Oxford day trip"></label>
+    <div class="acts"><button class="primary" type="submit">Save</button><button class="ghost" type="button" data-close>Cancel</button></div>
+  </form>
 </div></div>
 
 <div class="scrim" id="acctScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="acctH">
