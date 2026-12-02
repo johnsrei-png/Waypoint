@@ -74,7 +74,7 @@ async function load() {
     sb.from('trip_members').select('*')
   ]);
   const err = t.error || i.error || m.error;
-  if (err) { sync.textContent = 'Couldn’t load trips: ' + err.message; if (!loaded) app.innerHTML = '<p class="status">Couldn’t load your trips. Pull to refresh or try again shortly.</p>'; return; }
+  if (err) { sync.textContent = 'Couldn’t load trips: ' + err.message; if (!loaded) $('#fab').hidden = true; if (!loaded) app.innerHTML = '<p class="status">Couldn’t load your trips. Pull to refresh or try again shortly.</p>'; return; }
   trips = t.data.map(tripRow); items = i.data.map(itemRow); members = m.data;
   loaded = true; render();
   if ($('#tripScrim').classList.contains('open') && editing?.id && !$('#shareBox').contains(document.activeElement)) renderShare(trips.find(x => x.id === editing.id));

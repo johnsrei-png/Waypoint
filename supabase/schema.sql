@@ -98,6 +98,13 @@ drop policy if exists items_write  on public.items;
 create policy items_select on public.items for select to authenticated using (public.can_view_trip(trip_id));
 create policy items_write  on public.items for all    to authenticated using (public.can_edit_trip(trip_id)) with check (public.can_edit_trip(trip_id));
 
+-- ── Table access for signed-in users ─────────────────────────────────
+-- Newer Supabase projects don't grant this automatically. RLS above still
+-- limits each person to their own and shared trips.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.trips, public.items, public.trip_members to authenticated;
+grant execute on function public.can_view_trip(uuid), public.can_edit_trip(uuid), public.is_trip_owner(uuid) to authenticated;
+
 -- ── Live sync ─────────────────────────────────────────────────────────
 
 do $$
