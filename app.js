@@ -249,9 +249,15 @@ let me = null, trips = [], items = [], members = [], profiles = [], bookings = [
 let curId = null, view = null, editing = null, undoFn = null, channel = null;
 try { curId = localStorage.getItem('wp.trip'); } catch (e) {}
 
-const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{}, styles:r.type_styles||{}, lodging:Array.isArray(r.lodging) ? r.lodging : null, archived:r.archived_at || null });
-const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at, pos:r.pos, lat:r.lat ?? null, lng:r.lng ?? null, photo:r.photo_path || '' });
-const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done, pos:i.pos ?? null, lat:i.lat ?? null, lng:i.lng ?? null, photo_path:i.photo || null });
+const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{}, styles:r.type_styles||{}, lodging:Array.isArray(r.lodging) ? r.lodging : null, archived:r.archived_at || null, pass:r.pass_name || '' });
+// what still needs sorting at the door: pay there, show the sightseeing pass, or already paid
+const PAY = { due: 'Pay on arrival', pass: 'Use pass', paid: 'Paid' };
+const payLabel = (k, t = cur()) => k === 'pass' ? (t?.pass ? 'Use ' + t.pass : 'Use pass') : PAY[k] || '';
+const PAYIC = { due: '<path d="M15 6.5A4 4 0 0 0 9 9v9M7 13h6M6.5 18H16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>', pass: '<rect x="3" y="6" width="18" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 10.5h6M7 13.5h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>', paid: '<path d="M5.5 12.5l4 4 9-9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>', none: '<path d="M15 6.5A4 4 0 0 0 9 9v9M7 13h6M6.5 18H16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' };
+const payChip = (i, w) => i.pay ? `<span class="paytag ${i.pay}"${w ? ` data-pay="${esc(i.id)}" role="button" tabindex="0" aria-label="${esc(payLabel(i.pay))}: change"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC[i.pay]}</svg>${esc(payLabel(i.pay))}</span>` : (w ? `<span class="paytag none" data-pay="${esc(i.id)}" role="button" tabindex="0" aria-label="Mark payment or pass for ${esc(i.title)}" title="Pay or pass?"><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC.none}</svg>Pay / pass</span>` : '');
+const payBadge = i => i.pay ? `<span class="pbadge ${i.pay}" title="${esc(payLabel(i.pay))}" aria-label="${esc(payLabel(i.pay))}"><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC[i.pay]}</svg></span>` : '';
+const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at, pos:r.pos, lat:r.lat ?? null, lng:r.lng ?? null, photo:r.photo_path || '', pay:PAY[r.pay] ? r.pay : '' });
+const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done, pos:i.pos ?? null, lat:i.lat ?? null, lng:i.lng ?? null, photo_path:i.photo || null, ...(i.pay || i.payWas ? { pay: i.pay || null } : {}) });
 
 const cur = () => trips.find(t => t.id === curId) || null;
 const isOwner = t => !!t && t.owner === me?.id;
@@ -507,7 +513,7 @@ function render() {
     <div class="in layout${focus ? ' wide' + (view === 'today' ? ' todaylay' : '') : ''}"><aside class="side" aria-label="Days">${side}</aside><div class="mainc">${body}</div></div>`;
 
   app.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; render(); window.scrollTo({top: Math.min(window.scrollY, app.querySelector('.layout').offsetTop - 70)}); });
-  app.querySelectorAll('.card').forEach(b => b.onclick = e => { if (e.target.closest('a')) return; const tk = e.target.closest('[data-book]'); if (tk) return openBookings(tk.dataset.book); openItem(items.find(i => i.id === b.dataset.id)); });
+  app.querySelectorAll('.card').forEach(b => b.onclick = e => { if (e.target.closest('a')) return; const pc = e.target.closest('[data-pay]'); if (pc) { e.stopPropagation(); return openPayMenu(pc); } const tk = e.target.closest('[data-book]'); if (tk) return openBookings(tk.dataset.book); openItem(items.find(i => i.id === b.dataset.id)); });
   app.querySelectorAll('[data-title]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); openTitle(b.dataset.title); });
   app.querySelectorAll('details.dtile').forEach(dt => dt.addEventListener('toggle', () => { const o = getOpen(t.id, days, td); dt.open ? o.add(dt.dataset.day) : o.delete(dt.dataset.day); saveOpen(t.id, o); }));
   app.querySelectorAll('[data-mapday]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); mapDay = b.dataset.mapday; view = 'map'; render(); window.scrollTo({ top: 0 }); });
@@ -940,7 +946,7 @@ function todayView(t, days, its, w) {
   const tix = bookings.filter(b => b.trip === t.id && b.day === d);
   const tomorrow = days[days.indexOf(d) + 1], tmFirst = tomorrow && its.filter(i => i.day === tomorrow).sort(byPos)[0];
   const holiday = HOLIDAYS[d.slice(5)];
-  const rest = l.map(i => `<div class="tdrow${i.done ? ' done' : ''}${next && i.id === next.id ? ' nx' : ''}" style="${tcol(i.type)}"><button class="pchk" data-chk="${esc(i.id)}" aria-label="${i.done ? 'Mark not done' : 'Mark done'}: ${esc(i.title)}"${w ? '' : ' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="tdmain" data-id="${esc(i.id)}"><span class="pt">${i.start ? esc(t12(i.start)) : ''}</span><span class="pi">${svg(i.type)}</span><span class="pn">${esc(i.title)}</span></button></div>`).join('');
+  const rest = l.map(i => `<div class="tdrow${i.done ? ' done' : ''}${next && i.id === next.id ? ' nx' : ''}" style="${tcol(i.type)}"><button class="pchk" data-chk="${esc(i.id)}" aria-label="${i.done ? 'Mark not done' : 'Mark done'}: ${esc(i.title)}"${w ? '' : ' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="tdmain" data-id="${esc(i.id)}"><span class="pt">${i.start ? esc(t12(i.start)) : ''}</span><span class="pi">${svg(i.type)}</span><span class="pn">${payBadge(i)}${esc(i.title)}</span></button></div>`).join('');
   return `<div class="tdwrap">
     <section class="tdhero">
       <p class="tdk">${preview ? `Preview · your trip starts in ${Math.round((parse(t.start) - parse(td)) / 864e5)} days` : `${greet}, ${esc((me.name || '').split(' ')[0])}`}</p>
@@ -952,7 +958,7 @@ function todayView(t, days, its, w) {
       <section class="tdcard tdnext">${next ? `<p class="tdk">${preview ? 'First up' : 'Up next'}${startsIn ? ` · <b>${startsIn}</b>` : ''}</p>
         <h2 style="${tcol(next.type)}"><span class="pi">${svg(next.type)}</span>${esc(next.title)}</h2>
         <p class="tdtime">${esc(t12(next.start))}${next.end ? '–' + esc(t12(next.end)) : ''}${next.place ? ' · ' + esc(next.place) : ''}</p>
-        ${leave}
+        ${next.pay ? `<p class="tdpay">${payChip(next, canEdit(cur()))}</p>` : ''}${leave}
         <div class="acts">${next.lat != null ? `<a class="primary btnlink" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${next.lat},${next.lng}&travelmode=${'transit'}">Directions</a>` : ''}${bookings.some(b => b.item === next.id) ? `<button class="ghost" data-book="${esc(bookings.find(b => b.item === next.id).id)}">Show tickets</button>` : ''}<button class="ghost" data-id-open="${esc(next.id)}">Details</button></div>`
         : `<p class="tdk">Up next</p><h2>${l.length ? 'Nothing else scheduled today' : 'A free day'}</h2><p class="tdtime">${l.length ? 'Everything with a time is done or past. Enjoy the rest of the day.' : 'Nothing planned. Add something, or take it easy.'}</p>`}
       </section>
@@ -974,6 +980,7 @@ function initToday(t) {
   app.querySelectorAll('.tdrow .pchk').forEach(b => b.onclick = () => { const it = items.find(i => i.id === b.dataset.chk); if (it) toggleDone(it); });
   app.querySelectorAll('.tdmain, [data-id-open]').forEach(b => b.onclick = () => openItem(items.find(i => i.id === (b.dataset.id || b.dataset.idOpen))));
   app.querySelectorAll('[data-book]').forEach(b => b.onclick = () => openBookings(b.dataset.book));
+  app.querySelectorAll('.tdpay [data-pay]').forEach(b => b.onclick = () => openPayMenu(b));
   app.querySelectorAll('[data-vw-day]').forEach(b => b.onclick = () => { view = b.dataset.vwDay; render(); window.scrollTo({ top: 0 }); });
   app.querySelectorAll('[data-vw-go]').forEach(b => b.onclick = () => { view = b.dataset.vwGo; render(); });
   const al = $('#tdAlbum'); if (al) al.onclick = openAlbum;
@@ -1129,7 +1136,7 @@ function card(i) {
   const bks = bookings.filter(b => b.item === i.id);
   const hb = i.day && i.lat != null && i.type !== 'flight' && i.type !== 'stay' ? (nightBase(t, i.day) || morningBase(t, i.day)) : null;
   const hk = hb && hb.lat != null ? hav(hb, i) : null;
-  const meta = [hk != null && hk >= 0.05 && hk < 300 ? `<span class="tag homedist" title="From ${esc(hb.name)}">${HOUSE}${fmtDist(hk)} from ${esc(homeShort(hb))}</span>` : '', bks.length ? `<span class="tktag" data-book="${esc(bks[0].id)}" role="link"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.ticket}</svg>${bks.length > 1 ? bks.length + ' tickets' : 'Tickets'}</span>` : '', i.conf ? `<span class="tag">Conf. <b>${esc(i.conf)}</b></span>` : '', parseFloat(i.cost) ? `<span class="tag">${esc(money(parseFloat(i.cost), t?.cur))}</span>` : '', link].filter(Boolean).join('');
+  const meta = [i.type !== 'stay' && i.type !== 'flight' ? payChip(i, canEdit(t)) : (i.pay ? payChip(i, canEdit(t)) : ''), hk != null && hk >= 0.05 && hk < 300 ? `<span class="tag homedist" title="From ${esc(hb.name)}">${HOUSE}${fmtDist(hk)} from ${esc(homeShort(hb))}</span>` : '', bks.length ? `<span class="tktag" data-book="${esc(bks[0].id)}" role="link"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.ticket}</svg>${bks.length > 1 ? bks.length + ' tickets' : 'Tickets'}</span>` : '', i.conf ? `<span class="tag">Conf. <b>${esc(i.conf)}</b></span>` : '', parseFloat(i.cost) ? `<span class="tag">${esc(money(parseFloat(i.cost), t?.cur))}</span>` : '', link].filter(Boolean).join('');
   const pu = photoUrl(i.photo);
   return `<li class="it ${tp}${i.done ? ' done' : ''}" style="${tcol(tp)}"><div class="time">${i.start ? esc(t12(i.start)) : ''}${i.end ? `<small>to ${esc(t12(i.end))}</small>` : ''}</div><div class="dot">${svg(tp)}</div><button class="card${pu ? ' hasphoto' : ''}" data-id="${esc(i.id)}"${pu ? ` style="--img:url(&quot;${esc(pu)}&quot;)"` : ''}><span class="tlabel">${esc(ty(tp).label)}${i.done ? ' · Done' : ''}</span><h3>${esc(i.title)}</h3>${map}${i.notes ? `<p>${esc(i.notes)}</p>` : ''}${meta ? `<div class="tags">${meta}</div>` : ''}</button></li>`;
 }
@@ -1199,6 +1206,26 @@ $('#quickPhoto').onchange = async e => {
   if (!f || !it) return;
   toast('Uploading photo…'); await savePhoto(it.id, f, it.photo);
 };
+// tap the chip on a tile → a small menu to set what's needed at the door
+function openPayMenu(anchor) {
+  const it = items.find(x => x.id === anchor.dataset.pay); if (!it) return;
+  const m = $('#payMenu'), opts = [['due'], ['pass'], ['paid'], ['', 'Nothing needed']];
+  m.innerHTML = `<p>${esc(it.title)}</p>` + opts.map(([k, lab]) => `<button class="pm ${k || 'none'}${(it.pay || '') === k ? ' on' : ''}" data-v="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC[k || 'none']}</svg>${esc(lab || payLabel(k))}</button>`).join('');
+  m.hidden = false;
+  const r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.left)) + 'px';
+  m.style.top = (r.bottom + 6 + mh > innerHeight - 8 ? Math.max(8, r.top - mh - 6) : r.bottom + 6) + 'px';
+  m.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { m.hidden = true; setPay(it, b.dataset.v); });
+  m.querySelector('.on')?.focus() || m.querySelector('button').focus();
+}
+document.addEventListener('pointerdown', e => { const m = $('#payMenu'); if (!m.hidden && !e.target.closest('#payMenu') && !e.target.closest('[data-pay]')) m.hidden = true; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#payMenu').hidden) { $('#payMenu').hidden = true; e.stopImmediatePropagation(); } else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-pay]')) { e.preventDefault(); e.stopPropagation(); openPayMenu(e.target); } }, true);
+async function setPay(it, v) {
+  const was = it.pay; if (was === v) return; it.pay = v; render(); if (!$('#plansOv').hidden) renderPlans();
+  const { error } = await sb.from('items').update({ pay: v || null }).eq('id', it.id);
+  if (error) { it.pay = was; render(); return fail(error); }
+  toast(v ? `${it.title}: ${payLabel(v)}` : `${it.title}: nothing needed`, () => setPay(it, was));
+}
 async function toggleDone(it) {
   const was = it.done; it.done = !was; render(); if (!$('#plansOv').hidden) renderPlans();
   const { error } = await sb.from('items').update({ done: it.done }).eq('id', it.id);
@@ -1706,7 +1733,7 @@ function renderPlans() {
   const w = canEdit(t);
   const row = i => { const pu = photoUrl(i.photo); return `<div class="prow${i.done ? ' done' : ''}" style="${tcol(i.type)}">
     <button class="pchk" data-chk="${esc(i.id)}" role="checkbox" aria-checked="${!!i.done}" aria-label="${i.done ? 'Mark not done' : 'Mark done'}: ${esc(i.title)}"${w ? '' : ' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    <button class="pmain" data-id="${esc(i.id)}"><span class="pt">${i.start ? esc(t12(i.start)) : ''}</span><span class="pi">${svg(i.type)}</span><span class="pn">${esc(i.title)}</span></button>
+    <button class="pmain" data-id="${esc(i.id)}"><span class="pt">${i.start ? esc(t12(i.start)) : ''}</span><span class="pi">${svg(i.type)}</span><span class="pn">${payBadge(i)}${esc(i.title)}</span></button>
     ${w ? `<button class="pcam${pu ? ' has' : ''}" data-cam="${esc(i.id)}" aria-label="${pu ? 'Change' : 'Add'} photo for ${esc(i.title)}"${pu ? ` style="background-image:url(&quot;${esc(pu)}&quot;)"` : ''}>${pu ? '' : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/></svg>'}</button>` : '<span></span>'}</div>`; };
   let html = '';
   for (const d of days) {
@@ -1748,6 +1775,7 @@ function openItem(i, day) {
   const v = i || { type:'activity', day: day ?? ((view === 'all' || view === 'ideas') ? '' : view) };
   for (const k of ['title','start','end','place','conf','cost','link','notes']) f[k].value = v[k] ?? '';
   f.day.value = v.day ?? ''; f.done.checked = !!v.done;
+  f.pay.innerHTML = `<option value="">Nothing needed</option>` + Object.keys(PAY).map(k => `<option value="${k}">${esc(payLabel(k, t))}</option>`).join(''); f.pay.value = v.pay || '';
   renderTypePick();
   f.querySelector(`input[name=type][value="${tkey(v.type)}"]`).checked = true;
   $('#delItem').hidden = !i || !w;
@@ -1762,7 +1790,7 @@ $('#fab').onclick = () => openItem(null);
 $('#itemForm').onsubmit = async e => {
   e.preventDefault();
   const f = e.target;
-  const i = { trip:curId, type:f.type.value, title:f.title.value.trim(), day:f.day.value, start:f.start.value, end:f.end.value, place:f.place.value.trim(), conf:f.conf.value.trim(), cost:f.cost.value.replace(/[^0-9.]/g,''), link:f.link.value.trim(), notes:f.notes.value.trim(), done:f.done.checked };
+  const i = { trip:curId, type:f.type.value, title:f.title.value.trim(), day:f.day.value, start:f.start.value, end:f.end.value, place:f.place.value.trim(), conf:f.conf.value.trim(), cost:f.cost.value.replace(/[^0-9.]/g,''), link:f.link.value.trim(), notes:f.notes.value.trim(), done:f.done.checked, pay:f.pay.value, payWas:editing?.pay || '' };
   if (!i.title) return;
   const was = editing; closeSheets();
   if (!was || was.day !== i.day || was.start !== i.start) i.pos = slotPos(i.day, i.start, was?.id); else i.pos = was.pos ?? null;
@@ -1796,7 +1824,7 @@ function openTrip(t) {
   $('#tripH').textContent = t ? 'Trip settings' : 'New trip';
   tsDraft = t ? JSON.parse(JSON.stringify(typesOf(t))) : null; tsOpenIcon = null; renderTypeEdit();
   lodgeDraft = t ? JSON.parse(JSON.stringify(Array.isArray(t.lodging) && t.lodging.length ? t.lodging : [])) : null; lodgeSuggest = t ? lodgingOf(t).filter(x => x.derived) : []; renderLodgeEdit();
-  f.name.value = t?.name || ''; f.place.value = t?.place || ''; f.start.value = t?.start || ''; f.end.value = t?.end || ''; f.cur.value = t ? t.cur : '£';
+  f.name.value = t?.name || ''; f.place.value = t?.place || ''; f.start.value = t?.start || ''; f.end.value = t?.end || ''; f.cur.value = t ? t.cur : '£'; f.pass.value = t?.pass || '';
   $('#delTrip').hidden = !t || !isOwner(t);
   $('#arcTrip').hidden = !t || !canEdit(t); if (t) $('#arcTrip').textContent = t.archived ? 'Restore trip' : 'Archive trip';
   openSheet('#tripScrim');
@@ -1852,7 +1880,7 @@ function renderTypeEdit() {
 $('#tripForm').onsubmit = async e => {
   e.preventDefault();
   const f = e.target; let s = f.start.value, en = f.end.value; if (en < s) [s, en] = [en, s];
-  const row = { name:f.name.value.trim(), place:f.place.value.trim() || null, start_date:s, end_date:en, cur:f.cur.value.trim() };
+  const row = { name:f.name.value.trim(), place:f.place.value.trim() || null, start_date:s, end_date:en, cur:f.cur.value.trim(), ...(f.pass.value.trim() || editing?.pass ? { pass_name: f.pass.value.trim() || null } : {}) };
   if (editing && lodgeDraft) {
     const out = [];
     for (const x of lodgeDraft) {

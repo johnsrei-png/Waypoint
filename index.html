@@ -96,6 +96,7 @@
     <div class="row"><label>Start<input type="time" name="start"></label><label>End<input type="time" name="end"></label></div>
     <label>Where<input name="place" maxlength="200" placeholder="Address or place name"></label>
     <div class="row"><label>Confirmation #<input name="conf" maxlength="60"></label><label>Cost<input name="cost" inputmode="decimal" placeholder="0"></label></div>
+    <label>At the door<select name="pay"></select></label>
     <label>Link<input name="link" type="url" placeholder="https://…"></label>
     <label>Notes<textarea name="notes" maxlength="2000"></textarea></label>
     <div class="photo"><div class="ph-prev empty" id="phPrev">No photo yet</div>
@@ -113,7 +114,7 @@
     <label>Trip name<input name="name" required maxlength="80" placeholder="London 2027"></label>
     <label>Destination<input name="place" maxlength="100" placeholder="London, UK"></label>
     <div class="row"><label>First day<input type="date" name="start" required></label><label>Last day<input type="date" name="end" required></label></div>
-    <label>Currency symbol<input name="cur" maxlength="4" placeholder="£"></label>
+    <div class="row"><label>Currency symbol<input name="cur" maxlength="4" placeholder="£"></label><label>Sightseeing pass<input name="pass" maxlength="40" placeholder="e.g. London Pass"></label></div>
     <div class="share" id="lodgeEdit" hidden></div>
     <div class="share" id="typeEdit" hidden></div>
     <div class="acts"><button class="primary" type="submit">Save</button><button class="ghost" type="button" data-close>Cancel</button><button class="ghost" type="button" id="arcTrip" hidden>Archive trip</button><button class="danger" type="button" id="delTrip" hidden>Delete trip</button></div>
@@ -155,6 +156,7 @@
 <input type="file" accept="image/*" id="quickPhoto" hidden>
 <div class="toast" id="toast"><span id="toastT"></span><button id="toastU" hidden>Undo</button></div>
 
+<div class="paymenu" id="payMenu" role="menu" hidden></div>
 <script src="config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
 <script src="app.js"></script>

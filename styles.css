@@ -722,3 +722,25 @@ body.ovopen{overflow:hidden}
 @media(max-width:860px){.gbody{grid-template-columns:minmax(0,1fr);grid-template-rows:min(62vh,520px) auto;overflow:auto}.glist{border-left:0;border-top:1px solid var(--line);overflow:visible}.gstage{min-height:360px}}
 .gadd{display:flex;gap:6px;margin-top:10px}
 .gadd input{flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line,#d9dce3);border-radius:10px;font:inherit;background:var(--bg);color:inherit}
+/* pay / pass chip on plan tiles */
+.paytag{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 10px 2px 7px;font-weight:600;font-size:13px;cursor:pointer;line-height:1.5;border:1.5px solid transparent}
+.paytag svg{width:14px;height:14px;flex:none}
+.paytag.due{background:#fff1d6;color:#8a4b00;border-color:#f5b94a}
+.paytag.pass{background:#efe8ff;color:#5b2bb5;border-color:#b79cf3}
+.paytag.paid{background:#e3f6e8;color:#17703a;border-color:#8fd3a5}
+.paytag.none{color:var(--mute);border:1.5px dashed var(--line);font-weight:500;opacity:.75}
+.paytag.none:hover,.paytag.none:focus-visible{opacity:1;border-color:var(--mute)}
+.card.hasphoto .paytag.none{color:#fff;border-color:rgba(255,255,255,.6)}
+@media (prefers-color-scheme:dark){.paytag.due{background:#3d2a07;color:#ffcf7a;border-color:#8a5a12}.paytag.pass{background:#2a1f47;color:#cdb8ff;border-color:#5b44a0}.paytag.paid{background:#123222;color:#8fe0aa;border-color:#2a6b44}}
+.paymenu{position:fixed;z-index:80;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.18);padding:6px;min-width:210px;display:grid;gap:2px}
+.paymenu p{margin:4px 8px 6px;font-size:12px;color:var(--mute);font-weight:600;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.paymenu .pm{display:flex;align-items:center;gap:10px;border:0;background:none;padding:10px 10px;border-radius:10px;font:inherit;font-weight:500;color:var(--ink);text-align:left;cursor:pointer;min-height:44px}
+.paymenu .pm svg{width:18px;height:18px}
+.paymenu .pm:hover,.paymenu .pm:focus-visible{background:var(--bg)}
+.paymenu .pm.on{background:var(--bg);font-weight:700}
+.paymenu .pm.due svg{color:#c27400}.paymenu .pm.pass svg{color:#6a3ad0}.paymenu .pm.paid svg{color:#1d8a47}.paymenu .pm.none svg{color:var(--mute);opacity:.5}
+.pbadge{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:999px;flex:none}
+.pbadge svg{width:14px;height:14px}
+.pbadge.due{background:#fff1d6;color:#8a4b00}.pbadge.pass{background:#efe8ff;color:#5b2bb5}.pbadge.paid{background:#e3f6e8;color:#17703a}
+.pn .pbadge{width:1.2em;height:1.2em;vertical-align:-.22em;margin-right:.35em}.pn .pbadge svg{width:.8em;height:.8em}
+.tdpay{margin:8px 0 0}
