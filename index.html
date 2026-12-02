@@ -51,7 +51,6 @@
     <label>Currency symbol<input name="cur" maxlength="4" placeholder="£"></label>
     <div class="acts"><button class="primary" type="submit">Save trip</button><button class="ghost" type="button" data-close>Cancel</button><button class="danger" type="button" id="delTrip" hidden>Delete trip</button></div>
   </form>
-  <div class="share" id="shareBox" hidden></div>
 </div></div>
 
 <div class="scrim" id="titleScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="titleH">
@@ -62,10 +61,21 @@
   </form>
 </div></div>
 
+<div class="scrim" id="paxScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="paxH">
+  <h2 id="paxH">Passengers</h2>
+  <div class="share" id="shareBox"></div>
+  <div class="acts"><button class="ghost" type="button" data-close>Done</button></div>
+</div></div>
+
 <div class="scrim" id="acctScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="acctH">
-  <h2 id="acctH">Account</h2>
-  <p id="acctEmail" class="tag"></p>
-  <div class="acts"><button class="danger" type="button" id="signOut">Sign out</button><button class="ghost" type="button" data-close>Close</button></div>
+  <h2 id="acctH">Your account</h2>
+  <form class="f" id="acctForm">
+    <p class="tag" style="margin:0">Signed in as <b id="acctEmail"></b></p>
+    <div class="row"><label>First name<input name="first" required autocomplete="given-name" maxlength="40"></label><label>Last name<input name="last" autocomplete="family-name" maxlength="40"></label></div>
+    <label>New password <span class="opt">(leave blank to keep)</span><input type="password" name="password" minlength="6" autocomplete="new-password"></label>
+    <div class="acts"><button class="primary" type="submit">Save</button><button class="ghost" type="button" data-close>Close</button></div>
+  </form>
+  <div class="acts" style="margin-top:18px;border-top:1px solid var(--line);padding-top:16px"><button class="danger" type="button" id="signOut">Sign out</button></div>
 </div></div>
 
 <div class="toast" id="toast"><span id="toastT"></span><button id="toastU" hidden>Undo</button></div>

@@ -36,7 +36,7 @@ if (!window.supabase) {
 const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
 // ── State ──────────────────────────────────────────────────────────
-let me = null, trips = [], items = [], members = [], loaded = false;
+let me = null, trips = [], items = [], members = [], profiles = [], loaded = false;
 let curId = null, view = null, editing = null, undoFn = null, channel = null;
 try { curId = localStorage.getItem('wp.trip'); } catch (e) {}
 
@@ -68,23 +68,24 @@ const fail = err => { console.error(err); toast('Couldn’t save: ' + (err?.mess
 
 // ── Data ───────────────────────────────────────────────────────────
 async function load() {
-  const [t, i, m] = await Promise.all([
+  const [t, i, m, p] = await Promise.all([
     sb.from('trips').select('*'),
     sb.from('items').select('*'),
-    sb.from('trip_members').select('*')
+    sb.from('trip_members').select('*'),
+    sb.from('profiles').select('id,full_name,email')
   ]);
-  const err = t.error || i.error || m.error;
-  if (err) { sync.textContent = 'Couldn’t load trips: ' + err.message; if (!loaded) $('#fab').hidden = true; if (!loaded) app.innerHTML = '<p class="status">Couldn’t load your trips. Pull to refresh or try again shortly.</p>'; return; }
-  trips = t.data.map(tripRow); items = i.data.map(itemRow); members = m.data;
+  const err = t.error || i.error || m.error || p.error;
+  if (err) { sync.textContent = 'Couldn’t load trips: ' + err.message; if (!loaded) { $('#fab').hidden = true; app.innerHTML = '<p class="status">Couldn’t load your trips. Pull to refresh or try again shortly.</p>'; } return; }
+  trips = t.data.map(tripRow); items = i.data.map(itemRow); members = m.data; profiles = p.data;
   loaded = true; render();
-  if ($('#tripScrim').classList.contains('open') && editing?.id && !$('#shareBox').contains(document.activeElement)) renderShare(trips.find(x => x.id === editing.id));
+  if ($('#paxScrim').classList.contains('open') && editing?.id && !$('#shareBox').contains(document.activeElement) && !$('#inviteBox')) renderShare(trips.find(x => x.id === editing.id));
 }
 let reloadT; const reload = () => { clearTimeout(reloadT); reloadT = setTimeout(load, 250); };
 
 function subscribe() {
   if (channel) sb.removeChannel(channel);
   channel = sb.channel('waypoint-sync');
-  for (const table of ['trips','items','trip_members'])
+  for (const table of ['trips','items','trip_members','profiles'])
     channel.on('postgres_changes', { event:'*', schema:'public', table }, reload);
   channel.subscribe(status => {
     sync.textContent = status === 'SUBSCRIBED' ? 'Synced across your devices' : status === 'CLOSED' ? '' : 'Reconnecting…';
@@ -93,43 +94,101 @@ function subscribe() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && me) reload(); });
 
-// ── Auth ───────────────────────────────────────────────────────────
-function showSignIn(sent) {
+// ── Auth: email + password accounts, with the passenger's name ─────
+function showSignIn(mode = 'in', note = '') {
   ['#fab','#tripSel','#newTrip','#acct'].forEach(s => $(s).hidden = true);
   sync.textContent = '';
-  if (sent) {
-    app.innerHTML = `<section class="welcome"><h1>Check your email</h1><p>We sent a sign-in link to <b>${esc(sent)}</b>. Open it on this device to get into Waypoint.</p><button class="ghost" id="back">Use a different email</button></section>`;
-    $('#back').onclick = () => showSignIn();
-    return;
-  }
-  app.innerHTML = `<section class="welcome"><h1>Where are you headed?</h1><p>Sign in to plan trips day by day and see them on every device.</p>
-    <form class="signin" id="signin"><label>Email<input type="email" name="email" required autocomplete="email" placeholder="you@example.com"></label><button class="primary" type="submit">Send sign-in link</button></form></section>`;
-  $('#signin').onsubmit = async e => {
+  const up = mode === 'up';
+  app.innerHTML = `<section class="welcome auth"><div class="authtxt"><h1>${up ? 'Join the trip' : 'Where are you headed?'}</h1><p>${up ? 'Create your Waypoint account. If someone invited you, use the email they invited and their trip will be waiting.' : 'Sign in to plan trips day by day and see them on every device.'}</p></div>
+    <div class="authcard"><div class="seg" role="tablist"><button role="tab" aria-selected="${!up}" class="${up ? '' : 'on'}" data-mode="in">Sign in</button><button role="tab" aria-selected="${up}" class="${up ? 'on' : ''}" data-mode="up">Create account</button></div>
+    ${note ? `<p class="note">${note}</p>` : ''}
+    <form class="signin" id="authForm">
+      ${up ? `<div class="row"><label>First name<input name="first" required autocomplete="given-name" maxlength="40"></label><label>Last name<input name="last" required autocomplete="family-name" maxlength="40"></label></div>` : ''}
+      <label>Email<input type="email" name="email" required autocomplete="email" placeholder="you@example.com"></label>
+      <label>Password<input type="password" name="password" required minlength="6" autocomplete="${up ? 'new-password' : 'current-password'}" placeholder="${up ? 'At least 6 characters' : ''}"></label>
+      <button class="primary" type="submit">${up ? 'Create account' : 'Sign in'}</button>
+    </form>
+    ${up ? '' : '<button class="link" id="magic" type="button">Email me a sign-in link instead</button>'}</div></section>`;
+  app.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => showSignIn(b.dataset.mode));
+  const mg = $('#magic'); if (mg) mg.onclick = async () => {
+    const email = $('#authForm').email.value.trim().toLowerCase();
+    if (!email) { toast('Enter your email first'); $('#authForm').email.focus(); return; }
+    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: false } });
+    if (error) return toast(error.message);
+    showSignIn('in', `Sign-in link sent to <b>${esc(email)}</b>. Open it on this device.`);
+  };
+  $('#authForm').onsubmit = async e => {
     e.preventDefault();
-    const email = e.target.email.value.trim().toLowerCase(); if (!email) return;
-    const btn = e.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Sending…';
-    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
-    if (error) { btn.disabled = false; btn.textContent = 'Send sign-in link'; toast(error.message); return; }
-    showSignIn(email);
+    const f = e.target, btn = f.querySelector('[type=submit]'), label = btn.textContent;
+    const email = f.email.value.trim().toLowerCase(), password = f.password.value;
+    btn.disabled = true; btn.textContent = up ? 'Creating…' : 'Signing in…';
+    let res;
+    if (up) {
+      const full_name = `${f.first.value.trim()} ${f.last.value.trim()}`.trim();
+      res = await sb.auth.signUp({ email, password, options: { data: { full_name }, emailRedirectTo: location.origin + location.pathname } });
+      if (!res.error && !res.data.session) { showSignIn('in', `Almost done — check <b>${esc(email)}</b> for a confirmation email, then sign in.`); return; }
+    } else res = await sb.auth.signInWithPassword({ email, password });
+    btn.disabled = false; btn.textContent = label;
+    if (res.error) toast(/invalid login/i.test(res.error.message) ? 'Email or password is wrong' : res.error.message);
   };
 }
 
+// First sign-in without a name (e.g. accounts made before passengers existed)
+function showProfileSetup() {
+  ['#fab','#tripSel','#newTrip'].forEach(s => $(s).hidden = true);
+  app.innerHTML = `<section class="welcome auth"><div class="authtxt"><h1>One more thing</h1><p>Add your name so your fellow passengers know who’s who. Set a password too, so you can sign in on any device without waiting for an email.</p></div>
+    <div class="authcard"><form class="signin" id="profForm"><div class="row"><label>First name<input name="first" required autocomplete="given-name" maxlength="40"></label><label>Last name<input name="last" required autocomplete="family-name" maxlength="40"></label></div>
+    <label>Password <span class="opt">(optional)</span><input type="password" name="password" minlength="6" autocomplete="new-password" placeholder="At least 6 characters"></label>
+    <button class="primary" type="submit">Continue</button></form></div></section>`;
+  $('#profForm').onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target, full_name = `${f.first.value.trim()} ${f.last.value.trim()}`.trim();
+    const { error } = await sb.from('profiles').upsert({ id: me.id, full_name, email: me.email });
+    if (error) return fail(error);
+    if (f.password.value) { const r = await sb.auth.updateUser({ password: f.password.value }); if (r.error) toast('Name saved, but the password wasn’t: ' + r.error.message); }
+    me.name = full_name; setAcct(); await load(); subscribe();
+  };
+}
+function setAcct() { const a = $('#acct'); a.hidden = false; a.textContent = initials(me.name || me.email); a.style.setProperty('--h', hue(me.id)); }
+
 async function handleSession(session) {
   if (!session) {
-    me = null; trips = []; items = []; members = []; loaded = false;
+    me = null; trips = []; items = []; members = []; profiles = []; loaded = false;
     if (channel) { sb.removeChannel(channel); channel = null; }
     showSignIn(); return;
   }
   if (me && me.id === session.user.id) return;
-  me = { id: session.user.id, email: (session.user.email || '').toLowerCase() };
-  $('#acct').hidden = false; $('#acct').textContent = (me.email[0] || '?').toUpperCase();
+  me = { id: session.user.id, email: (session.user.email || '').toLowerCase(), name: '' };
   app.innerHTML = '<p class="status">Loading your trips…</p>';
+  const { data: prof } = await sb.from('profiles').select('full_name').eq('id', me.id).maybeSingle();
+  if (!prof?.full_name) {
+    const metaName = session.user.user_metadata?.full_name;
+    if (metaName) { await sb.from('profiles').upsert({ id: me.id, full_name: metaName, email: me.email }); me.name = metaName; }
+    else { setAcct(); showProfileSetup(); return; }
+  } else me.name = prof.full_name;
+  setAcct();
   await load(); subscribe();
 }
 // Don't await Supabase calls inside this callback (supabase-js guidance) — defer them.
 sb.auth.onAuthStateChange((_event, session) => setTimeout(() => handleSession(session), 0));
 
-$('#acct').onclick = () => { $('#acctEmail').textContent = 'Signed in as ' + (me?.email || ''); openSheet('#acctScrim'); };
+// ── Account sheet ──────────────────────────────────────────────────
+$('#acct').onclick = () => {
+  const f = $('#acctForm'), [first, ...rest] = (me?.name || '').split(' ');
+  f.first.value = first || ''; f.last.value = rest.join(' '); f.password.value = '';
+  $('#acctEmail').textContent = me?.email || '';
+  openSheet('#acctScrim');
+};
+$('#acctForm').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, full_name = `${f.first.value.trim()} ${f.last.value.trim()}`.trim();
+  if (!full_name) return;
+  closeSheets();
+  const { error } = await sb.from('profiles').upsert({ id: me.id, full_name, email: me.email });
+  if (error) return fail(error);
+  if (f.password.value) { const r = await sb.auth.updateUser({ password: f.password.value }); if (r.error) return toast('Password not changed: ' + r.error.message); }
+  me.name = full_name; setAcct(); toast(f.password.value ? 'Name and password saved' : 'Saved'); reload();
+};
 $('#signOut').onclick = async () => { closeSheets(); await sb.auth.signOut(); };
 
 // ── Render ─────────────────────────────────────────────────────────
@@ -157,7 +216,7 @@ function render() {
   const cost = its.reduce((s, i) => s + (parseFloat(i.cost) || 0), 0);
   const sched = its.filter(i => i.day).length, ideas = its.filter(i => !i.day).length;
   const shared = members.filter(m => m.trip_id === t.id).length;
-  const role = isOwner(t) ? (shared ? `<span class="badge">Shared with ${shared}</span>` : '') : `<span class="badge">${w ? 'Shared · can edit' : 'Shared · view only'}</span>`;
+  const role = isOwner(t) ? '' : `<span class="badge">${w ? 'Passenger · can edit' : 'Passenger · view only'}</span>`;
   const stat = (big, small, cls='') => `<div class="stat${cls}"><b>${esc(big)}</b><span>${esc(small)}</span></div>`;
   const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + stat(sched, 'plans') + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
   const nDay = d => its.filter(i => i.day === d).length;
@@ -179,7 +238,7 @@ function render() {
   app.innerHTML = `<section class="hero">${route}<div class="in hero-in">
       <div class="htxt">${t.place ? `<p class="where"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/><circle cx="12" cy="9" r="2.6" fill="var(--hero)"/></svg>${esc(t.place)}</p>` : ''}<h1>${esc(t.name)}</h1>
         <p class="when">${fmt(t.start,{weekday:'short',month:'long',day:'numeric'})} – ${fmt(t.end,{weekday:'short',month:'long',day:'numeric',year:'numeric'})}</p>
-        <div class="hacts">${w ? `<button class="hbtn" id="editTrip">${isOwner(t) ? 'Edit & share' : 'Edit trip'}</button>` : ''}${role}</div></div>
+        <div class="hacts">${w ? `<button class="hbtn" id="editTrip">Edit trip</button>` : ''}${role}</div>${paxStrip(t)}</div>
       <div class="stats">${stats}</div></div></section>
     <nav class="days" aria-label="Days"><div class="in days-in">${strip}</div></nav>
     <div class="in layout"><aside class="side" aria-label="Days">${side}</aside><div class="mainc">${body}</div></div>`;
@@ -189,6 +248,8 @@ function render() {
   app.querySelectorAll('[data-title]').forEach(b => b.onclick = () => openTitle(b.dataset.title));
   app.querySelectorAll('[data-add]').forEach(b => b.onclick = e => { e.preventDefault(); openItem(null, b.dataset.add); });
   const et = $('#editTrip'); if (et) et.onclick = () => openTrip(t);
+  const pb = $('#paxBtn'); if (pb) pb.onclick = () => openPax(t);
+  app.querySelectorAll('.paxp').forEach(x => x.onclick = () => openPax(t));
   const on = app.querySelector('.chip.on'); if (on) on.scrollIntoView({ inline:'center', block:'nearest' });
 }
 function emptyBox(h, p, d) { return `<div class="empty"><strong>${h}</strong>${p}${d !== undefined ? `<div style="margin-top:12px"><button class="ghost" data-add="${esc(d)}">+ Add something</button></div>` : ''}</div>`; }
@@ -264,7 +325,6 @@ function openTrip(t) {
   $('#tripH').textContent = t ? 'Edit trip' : 'New trip';
   f.name.value = t?.name || ''; f.place.value = t?.place || ''; f.start.value = t?.start || ''; f.end.value = t?.end || ''; f.cur.value = t ? t.cur : '£';
   $('#delTrip').hidden = !t || !isOwner(t);
-  renderShare(t);
   openSheet('#tripScrim');
 }
 $('#newTrip').onclick = () => openTrip();
@@ -295,30 +355,65 @@ $('#delTrip').onclick = async () => {
 };
 $('#tripSel').onchange = e => { curId = e.target.value; view = null; render(); };
 
-// ── Sharing (trip owner only) ──────────────────────────────────────
-function renderShare(t) {
-  const box = $('#shareBox');
-  if (!t || !isOwner(t)) { box.hidden = true; box.innerHTML = ''; return; }
-  const list = members.filter(m => m.trip_id === t.id).sort((a,b) => a.email.localeCompare(b.email));
-  box.hidden = false;
-  box.innerHTML = `<h3>Share this trip</h3><p class="tag" style="margin:0">People sign in with this email to see the trip. Editors can add and change plans.</p>
-    ${list.map(m => `<div class="mem"><span>${esc(m.email)}</span><select data-role="${esc(m.email)}" aria-label="Access for ${esc(m.email)}"><option value="viewer"${m.role === 'viewer' ? ' selected' : ''}>Can view</option><option value="editor"${m.role === 'editor' ? ' selected' : ''}>Can edit</option></select><button class="ghost" type="button" data-rm="${esc(m.email)}">Remove</button></div>`).join('')}
-    <form class="addmem" id="addMem"><input type="email" name="email" required placeholder="friend@example.com" aria-label="Email to share with"><select name="role" aria-label="Access"><option value="viewer">Can view</option><option value="editor">Can edit</option></select><button class="primary" type="submit">Share</button></form>`;
+// ── Passengers (trip owner invites; everyone sees the list) ────────
+const initials = n => (n || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+const hue = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const avatar = (name, key, cls = '') => `<span class="av${cls}" style="--h:${hue(key)}" aria-hidden="true">${esc(initials(name))}</span>`;
+const profById = id => profiles.find(p => p.id === id);
+const profByEmail = e => profiles.find(p => (p.email || '').toLowerCase() === e);
+function passengers(t) {
+  if (!t) return [];
+  const o = profById(t.owner);
+  const list = [{ key: t.owner, name: o?.full_name || (isOwner(t) ? me.name : 'Trip organizer'), email: o?.email || '', role: 'owner', joined: true }];
+  for (const m of members.filter(m => m.trip_id === t.id).sort((a, b) => a.email.localeCompare(b.email))) {
+    const p = profByEmail(m.email);
+    list.push({ key: m.email, name: p?.full_name || '', email: m.email, role: m.role, joined: !!p });
+  }
+  return list;
+}
+const roleLabel = r => r === 'owner' ? 'Organizer' : r === 'editor' ? 'Can edit' : 'Can view';
+function paxStrip(t) {
+  const list = passengers(t);
+  return `<div class="pax">${list.map(x => `<span class="paxp${x.joined ? '' : ' pending'}" title="${esc(x.name || x.email)} · ${roleLabel(x.role)}${x.joined ? '' : ' · invited'}">${avatar(x.name || x.email, x.key)}<span class="pn">${esc(x.name ? x.name.split(' ')[0] : x.email.split('@')[0])}</span></span>`).join('')}<button class="hbtn sm" id="paxBtn">${isOwner(t) ? '+ Invite' : 'Passengers'}</button></div>`;
+}
+function inviteText(t, email) {
+  return `Hi! I added you to "${t.name}" on Waypoint, the app I'm using to plan our trip.\n\n1. Go to ${location.origin}${location.pathname}\n2. Tap "Create account" and use this email: ${email}\n\nThe trip will be there as soon as you sign in.`;
+}
+function openPax(t) { editing = t; renderShare(t); openSheet('#paxScrim'); }
+function renderShare(t, invited) {
+  const box = $('#shareBox'); if (!t) return;
+  const own = isOwner(t), list = passengers(t);
+  $('#paxH').textContent = 'Passengers · ' + t.name;
+  let html = `<div class="plist">${list.map(x => `<div class="mem">${avatar(x.name || x.email, x.key)}<span class="mx"><strong>${esc(x.name || x.email)}${x.key === me.id || x.email === me.email ? ' (you)' : ''}</strong><em>${x.joined ? (x.name ? esc(x.email) : '') : 'Invited · hasn’t joined yet'}</em></span>${own && x.role !== 'owner' ? `<select data-role="${esc(x.email)}" aria-label="Access for ${esc(x.email)}"><option value="viewer"${x.role === 'viewer' ? ' selected' : ''}>Can view</option><option value="editor"${x.role === 'editor' ? ' selected' : ''}>Can edit</option></select>${x.joined ? '' : `<button class="ghost sm" type="button" data-resend="${esc(x.email)}">Invite text</button>`}<button class="ghost sm" type="button" data-rm="${esc(x.email)}" aria-label="Remove ${esc(x.email)}">Remove</button>` : `<span class="rl">${roleLabel(x.role)}</span>`}</div>`).join('')}</div>`;
+  if (own) html += `<h3>Invite a passenger</h3><p class="tag" style="margin:0;white-space:normal">Add their email. When they create a Waypoint account with that email, this trip shows up for them. Editors can add and change plans.</p>
+    <form class="addmem" id="addMem"><input type="email" name="email" required placeholder="friend@example.com" aria-label="Passenger email"><select name="role" aria-label="Access"><option value="editor">Can edit</option><option value="viewer">Can view</option></select><button class="primary" type="submit">Invite</button></form>`;
+  else html += `<p class="tag" style="white-space:normal">Only the organizer can invite passengers.</p>`;
+  if (invited) html += `<div class="invite" id="inviteBox"><h3>Send ${esc(invited)} their invite</h3><textarea readonly id="inviteMsg" rows="6">${esc(inviteText(t, invited))}</textarea>
+    <div class="acts"><button class="primary" type="button" id="copyInvite">Copy message</button><a class="ghost btnlink" href="mailto:${encodeURIComponent(invited)}?subject=${encodeURIComponent('Join ' + t.name + ' on Waypoint')}&body=${encodeURIComponent(inviteText(t, invited))}">Open in email</a><a class="ghost btnlink" href="sms:?&body=${encodeURIComponent(inviteText(t, invited))}">Text it</a></div></div>`;
+  box.innerHTML = html;
   box.querySelectorAll('[data-role]').forEach(s => s.onchange = async () => {
     const { error } = await sb.from('trip_members').update({ role: s.value }).eq('trip_id', t.id).eq('email', s.dataset.role);
     if (error) fail(error); else { toast('Access updated'); reload(); }
   });
   box.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap to confirm'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'Remove'; }, 4000); return; }
     const { error } = await sb.from('trip_members').delete().eq('trip_id', t.id).eq('email', b.dataset.rm);
     if (error) fail(error); else { toast('Removed ' + b.dataset.rm); reload(); }
   });
-  $('#addMem').onsubmit = async e => {
+  box.querySelectorAll('[data-resend]').forEach(b => b.onclick = () => renderShare(t, b.dataset.resend));
+  const cp = $('#copyInvite'); if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText($('#inviteMsg').value); toast('Invite copied — paste it in a text or email'); } catch (e) { $('#inviteMsg').select(); toast('Select the message and copy it'); } };
+  const ib = $('#inviteBox'); if (ib) ib.scrollIntoView({ block: 'nearest' });
+  const f = $('#addMem'); if (f) f.onsubmit = async e => {
     e.preventDefault();
     const email = e.target.email.value.trim().toLowerCase(), role = e.target.role.value;
-    if (!email || email === me.email) return;
+    if (!email) return;
+    if (email === me.email) { toast('That’s you — you’re already on this trip'); return; }
     const { error } = await sb.from('trip_members').upsert({ trip_id: t.id, email, role });
     if (error) return fail(error);
-    toast('Shared with ' + email); reload();
+    members = members.filter(m => !(m.trip_id === t.id && m.email === email)).concat({ trip_id: t.id, email, role });
+    renderShare(t, profByEmail(email) ? null : email);
+    toast(profByEmail(email) ? 'Added ' + (profByEmail(email).full_name) : 'Invited ' + email);
+    reload();
   };
 }
 

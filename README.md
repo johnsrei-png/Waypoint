@@ -21,6 +21,9 @@ Plain HTML/CSS/JS, so there's no build step. Data and sign-in run on [Supabase](
 1. In Supabase, create a new project (or use an existing one).
 2. Open **SQL Editor → New query**, paste the contents of `supabase/schema.sql`, and click **Run**.
 
+### 1b. Passenger accounts
+Also run `supabase/02-passengers.sql`. Then in **Authentication → Sign In / Providers → Email**, turn **off "Confirm email"** so passengers can create an account and sign in right away (Supabase's built-in email only reaches your own Supabase team unless you add custom SMTP).
+
 ### 2. Connect the app
 1. In Supabase, go to **Project Settings → API**.
 2. Copy the **Project URL** and the **Publishable key** (`sb_publishable_...`, or the legacy anon key) into `config.js`.
