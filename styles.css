@@ -744,3 +744,13 @@ body.ovopen{overflow:hidden}
 .pbadge.due{background:#fff1d6;color:#8a4b00}.pbadge.pass{background:#efe8ff;color:#5b2bb5}.pbadge.paid{background:#e3f6e8;color:#17703a}
 .pn .pbadge{width:1.2em;height:1.2em;vertical-align:-.22em;margin-right:.35em}.pn .pbadge svg{width:.8em;height:.8em}
 .tdpay{margin:8px 0 0}
+.ppin{display:flex;align-items:center;gap:0;border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow:hidden}
+.ppin i{font-style:normal;color:var(--mute);padding-left:10px;font-weight:600}
+.ppin input{border:0!important;background:none!important;flex:1;min-width:0;box-shadow:none!important}
+.ppform{display:grid;gap:10px;padding:4px 8px 6px}
+.ppform label{display:grid;gap:6px;font-size:14px;font-weight:600}
+.ppform .pph em{font-style:normal;color:var(--mute);font-weight:400}
+.ppform .ppin input{padding:10px 10px 10px 4px;font:inherit;color:inherit;outline:none}
+.ppform .acts{display:flex;gap:8px}
+.paytag b{font-weight:700}
+.primary.sm{min-height:40px;padding:0 16px;font-size:14px}

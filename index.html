@@ -96,7 +96,7 @@
     <div class="row"><label>Start<input type="time" name="start"></label><label>End<input type="time" name="end"></label></div>
     <label>Where<input name="place" maxlength="200" placeholder="Address or place name"></label>
     <div class="row"><label>Confirmation #<input name="conf" maxlength="60"></label><label>Cost<input name="cost" inputmode="decimal" placeholder="0"></label></div>
-    <label>At the door<select name="pay"></select></label>
+    <div class="row"><label>At the door<select name="pay"></select></label><label id="ppWrap" hidden>Cost per person <small>(optional)</small><span class="ppin"><i id="ppCur"></i><input name="pp" inputmode="decimal" placeholder="0.00"></span></label></div>
     <label>Link<input name="link" type="url" placeholder="https://…"></label>
     <label>Notes<textarea name="notes" maxlength="2000"></textarea></label>
     <div class="photo"><div class="ph-prev empty" id="phPrev">No photo yet</div>

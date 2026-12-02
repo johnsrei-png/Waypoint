@@ -62,7 +62,7 @@ const today = () => iso(new Date());
 const daysOf = t => { const out = []; if (!t?.start || !t?.end) return out; let d = parse(t.start); const e = parse(t.end); while (d <= e && out.length < 120) { out.push(iso(d)); d.setDate(d.getDate()+1); } return out; };
 const fmt = (s, o) => parse(s).toLocaleDateString(undefined, o);
 const t12 = s => { if (!s) return ''; const [h,m] = s.split(':').map(Number); return `${(h%12)||12}${m ? ':'+pad(m) : ''}${h<12?'am':'pm'}`; };
-const money = (n, c) => `${c || ''}${Number(n).toLocaleString(undefined, {maximumFractionDigits:2})}`;
+const money = (n, c) => `${c || ''}${Number(n).toLocaleString(undefined, { minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 
 const app = $('#app'), sync = $('#sync');
 
@@ -254,10 +254,12 @@ const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', 
 const PAY = { due: 'Pay on arrival', pass: 'Use pass', paid: 'Paid' };
 const payLabel = (k, t = cur()) => k === 'pass' ? (t?.pass ? 'Use ' + t.pass : 'Use pass') : PAY[k] || '';
 const PAYIC = { due: '<path d="M15 6.5A4 4 0 0 0 9 9v9M7 13h6M6.5 18H16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>', pass: '<rect x="3" y="6" width="18" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 10.5h6M7 13.5h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>', paid: '<path d="M5.5 12.5l4 4 9-9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>', none: '<path d="M15 6.5A4 4 0 0 0 9 9v9M7 13h6M6.5 18H16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' };
-const payChip = (i, w) => i.pay ? `<span class="paytag ${i.pay}"${w ? ` data-pay="${esc(i.id)}" role="button" tabindex="0" aria-label="${esc(payLabel(i.pay))}: change"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC[i.pay]}</svg>${esc(payLabel(i.pay))}</span>` : (w ? `<span class="paytag none" data-pay="${esc(i.id)}" role="button" tabindex="0" aria-label="Mark payment or pass for ${esc(i.title)}" title="Pay or pass?"><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC.none}</svg>Pay / pass</span>` : '');
-const payBadge = i => i.pay ? `<span class="pbadge ${i.pay}" title="${esc(payLabel(i.pay))}" aria-label="${esc(payLabel(i.pay))}"><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC[i.pay]}</svg></span>` : '';
-const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at, pos:r.pos, lat:r.lat ?? null, lng:r.lng ?? null, photo:r.photo_path || '', pay:PAY[r.pay] ? r.pay : '' });
-const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done, pos:i.pos ?? null, lat:i.lat ?? null, lng:i.lng ?? null, photo_path:i.photo || null, ...(i.pay || i.payWas ? { pay: i.pay || null } : {}) });
+const ppText = (i, t = cur()) => i.pay === 'due' && parseFloat(i.pp) ? `${money(parseFloat(i.pp), t?.cur)} per person` : '';
+const payText = i => payLabel(i.pay) + (ppText(i) ? ' · ' + ppText(i) : '');
+const payChip = (i, w) => i.pay ? `<span class="paytag ${i.pay}"${w ? ` data-pay="${esc(i.id)}" role="button" tabindex="0" aria-label="${esc(payText(i))}: change"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC[i.pay]}</svg>${esc(payLabel(i.pay))}${ppText(i) ? ` <b>· ${esc(ppText(i))}</b>` : ''}</span>` : (w ? `<span class="paytag none" data-pay="${esc(i.id)}" role="button" tabindex="0" aria-label="Mark payment or pass for ${esc(i.title)}" title="Pay or pass?"><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC.none}</svg>Pay / pass</span>` : '');
+const payBadge = i => i.pay ? `<span class="pbadge ${i.pay}" title="${esc(payText(i))}" aria-label="${esc(payText(i))}"><svg viewBox="0 0 24 24" aria-hidden="true">${PAYIC[i.pay]}</svg></span>` : '';
+const itemRow = r => ({ id:r.id, trip:r.trip_id, type:r.type, title:r.title, day:r.day||'', start:r.start_time||'', end:r.end_time||'', place:r.place||'', conf:r.conf||'', cost:r.cost ?? '', link:r.link||'', notes:r.notes||'', done:!!r.done, created:r.created_at, pos:r.pos, lat:r.lat ?? null, lng:r.lng ?? null, photo:r.photo_path || '', pay:PAY[r.pay] ? r.pay : '', pp:r.pay_pp ?? '' });
+const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day||null, start_time:i.start||null, end_time:i.end||null, place:i.place||null, conf:i.conf||null, cost:i.cost === '' || i.cost == null ? null : Number(i.cost), link:i.link||null, notes:i.notes||null, done:!!i.done, pos:i.pos ?? null, lat:i.lat ?? null, lng:i.lng ?? null, photo_path:i.photo || null, ...(i.pay || i.payWas ? { pay: i.pay || null } : {}), ...(i.pp !== '' && i.pp != null || i.ppWas ? { pay_pp: i.pp === '' || i.pp == null ? null : Number(i.pp) } : {}) });
 
 const cur = () => trips.find(t => t.id === curId) || null;
 const isOwner = t => !!t && t.owner === me?.id;
@@ -1215,16 +1217,31 @@ function openPayMenu(anchor) {
   const r = anchor.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.left)) + 'px';
   m.style.top = (r.bottom + 6 + mh > innerHeight - 8 ? Math.max(8, r.top - mh - 6) : r.bottom + 6) + 'px';
-  m.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { m.hidden = true; setPay(it, b.dataset.v); });
+  m.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { if (b.dataset.v === 'due') return askPP(it, anchor); m.hidden = true; setPay(it, b.dataset.v); });
   m.querySelector('.on')?.focus() || m.querySelector('button').focus();
+}
+// optional cost per person for "Pay on arrival"
+function askPP(it, anchor) {
+  const m = $('#payMenu'), t = cur();
+  m.innerHTML = `<p>${esc(it.title)}</p><form class="ppform"><label><span class="pph">Cost per person <em>(optional)</em></span><span class="ppin"><i>${esc(t?.cur || '')}</i><input name="pp" inputmode="decimal" placeholder="0.00" value="${esc(it.pay === 'due' && it.pp !== '' ? it.pp : '')}" autocomplete="off"></span></label>
+    <div class="acts"><button class="primary sm">Save</button><button type="button" class="ghost sm" data-skip>${it.pp !== '' && it.pay === 'due' ? 'Clear amount' : 'Skip'}</button></div></form>`;
+  const f = m.querySelector('form'), r = anchor.getBoundingClientRect(), mh = m.offsetHeight;
+  m.style.top = (r.bottom + 6 + mh > innerHeight - 8 ? Math.max(8, r.top - mh - 6) : r.bottom + 6) + 'px';
+  f.onsubmit = e => { e.preventDefault(); const v = f.pp.value.replace(/[^0-9.]/g, ''); m.hidden = true; setPay(it, 'due', v && parseFloat(v) ? v : ''); };
+  f.querySelector('[data-skip]').onclick = () => { m.hidden = true; setPay(it, 'due', ''); };
+  f.pp.focus(); f.pp.select();
 }
 document.addEventListener('pointerdown', e => { const m = $('#payMenu'); if (!m.hidden && !e.target.closest('#payMenu') && !e.target.closest('[data-pay]')) m.hidden = true; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#payMenu').hidden) { $('#payMenu').hidden = true; e.stopImmediatePropagation(); } else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-pay]')) { e.preventDefault(); e.stopPropagation(); openPayMenu(e.target); } }, true);
-async function setPay(it, v) {
-  const was = it.pay; if (was === v) return; it.pay = v; render(); if (!$('#plansOv').hidden) renderPlans();
-  const { error } = await sb.from('items').update({ pay: v || null }).eq('id', it.id);
-  if (error) { it.pay = was; render(); return fail(error); }
-  toast(v ? `${it.title}: ${payLabel(v)}` : `${it.title}: nothing needed`, () => setPay(it, was));
+async function setPay(it, v, pp) {
+  const was = it.pay, wasPP = it.pp;
+  if (v !== 'due') pp = it.pp;                                   // keep any amount in case it's switched back
+  if (was === v && String(wasPP) === String(pp ?? '')) return;
+  it.pay = v; it.pp = pp ?? ''; render(); if (!$('#plansOv').hidden) renderPlans();
+  const row = { pay: v || null }; if (v === 'due' && (it.pp !== '' || wasPP !== '')) row.pay_pp = it.pp === '' ? null : Number(it.pp);
+  const { error } = await sb.from('items').update(row).eq('id', it.id);
+  if (error) { it.pay = was; it.pp = wasPP; render(); return fail(error); }
+  toast(v ? `${it.title}: ${payText(it)}` : `${it.title}: nothing needed`, () => setPay(it, was, wasPP));
 }
 async function toggleDone(it) {
   const was = it.done; it.done = !was; render(); if (!$('#plansOv').hidden) renderPlans();
@@ -1775,7 +1792,7 @@ function openItem(i, day) {
   const v = i || { type:'activity', day: day ?? ((view === 'all' || view === 'ideas') ? '' : view) };
   for (const k of ['title','start','end','place','conf','cost','link','notes']) f[k].value = v[k] ?? '';
   f.day.value = v.day ?? ''; f.done.checked = !!v.done;
-  f.pay.innerHTML = `<option value="">Nothing needed</option>` + Object.keys(PAY).map(k => `<option value="${k}">${esc(payLabel(k, t))}</option>`).join(''); f.pay.value = v.pay || '';
+  f.pay.innerHTML = `<option value="">Nothing needed</option>` + Object.keys(PAY).map(k => `<option value="${k}">${esc(payLabel(k, t))}</option>`).join(''); f.pay.value = v.pay || ''; f.pp.value = v.pp ?? ''; $('#ppWrap').hidden = f.pay.value !== 'due'; $('#ppCur').textContent = t?.cur || '';
   renderTypePick();
   f.querySelector(`input[name=type][value="${tkey(v.type)}"]`).checked = true;
   $('#delItem').hidden = !i || !w;
@@ -1786,11 +1803,12 @@ function openItem(i, day) {
   openSheet('#itemScrim');
 }
 $('#fab').onclick = () => openItem(null);
+$('#itemForm').pay.addEventListener('change', e => { $('#ppWrap').hidden = e.target.value !== 'due'; });
 
 $('#itemForm').onsubmit = async e => {
   e.preventDefault();
   const f = e.target;
-  const i = { trip:curId, type:f.type.value, title:f.title.value.trim(), day:f.day.value, start:f.start.value, end:f.end.value, place:f.place.value.trim(), conf:f.conf.value.trim(), cost:f.cost.value.replace(/[^0-9.]/g,''), link:f.link.value.trim(), notes:f.notes.value.trim(), done:f.done.checked, pay:f.pay.value, payWas:editing?.pay || '' };
+  const i = { trip:curId, type:f.type.value, title:f.title.value.trim(), day:f.day.value, start:f.start.value, end:f.end.value, place:f.place.value.trim(), conf:f.conf.value.trim(), cost:f.cost.value.replace(/[^0-9.]/g,''), link:f.link.value.trim(), notes:f.notes.value.trim(), done:f.done.checked, pay:f.pay.value, payWas:editing?.pay || '', pp:f.pay.value === 'due' ? f.pp.value.replace(/[^0-9.]/g,'') : (editing?.pp ?? ''), ppWas:editing?.pp !== '' && editing?.pp != null };
   if (!i.title) return;
   const was = editing; closeSheets();
   if (!was || was.day !== i.day || was.start !== i.start) i.pos = slotPos(i.day, i.start, was?.id); else i.pos = was.pos ?? null;
