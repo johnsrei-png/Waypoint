@@ -79,6 +79,7 @@ const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 // ── Offline: saved copy of the trip, an outbox for changes, downloaded tickets ──
 const CACHE_KEY = 'wp.cache.v1', OUT_KEY = 'wp.outbox.v1', TICKET_CACHE = 'wp-tickets-v1';
 let raw = null, outbox = [], offline = false, savedAt = 0, flushing = false;
+let forced = (() => { try { return localStorage.getItem('wp.forceOffline') === '1'; } catch (e) { return false; } })();
 try { outbox = JSON.parse(localStorage.getItem(OUT_KEY) || '[]'); } catch (e) {}
 const isNetErr = e => !!e && !e.code && /fetch|network|load failed|timed? ?out|offline/i.test(String(e.message || e));
 const realFrom = sb.from.bind(sb);
@@ -95,7 +96,7 @@ sb.from = table => {
 };
 async function sendSteps(table, steps) {
   if (!steps.some(([m]) => WRITE.includes(m))) return runSteps(table, steps);
-  if (outbox.length || offline || !navigator.onLine) return queueWrite(table, steps);
+  if (outbox.length || offline || forced || !navigator.onLine) return queueWrite(table, steps);
   const r = await runSteps(table, steps);
   if (r.error && isNetErr(r.error)) return queueWrite(table, steps);
   return r;
@@ -129,7 +130,7 @@ function applyLocal(table, steps) {
   }
 }
 async function flush() {
-  if (flushing || !outbox.length) return;
+  if (flushing || !outbox.length || forced) return;
   flushing = true; netBar();
   let sent = 0;
   while (outbox.length) {
@@ -142,17 +143,82 @@ async function flush() {
   if (!outbox.length) { offline = false; if (sent) toast(`Back online · ${sent} change${sent == 1 ? '' : 's'} synced`); reload(); }
   netBar();
 }
-window.addEventListener('online', () => { offline = false; netBar(); flush(); reload(); });
+window.addEventListener('online', () => { if (forced) return netBar(); offline = false; netBar(); flush(); reload(); });
 window.addEventListener('offline', () => { offline = true; netBar(); });
 setInterval(() => { if (outbox.length && navigator.onLine) flush(); }, 20000);
 function writeCache() { try { localStorage.setItem(CACHE_KEY, JSON.stringify({ me, raw, savedAt })); } catch (e) {} }
 function readCache() { try { const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); return c && (!me || c.me?.id === me.id) ? c : null; } catch (e) { return null; } }
+function netState() {
+  if (forced) return 'forced';
+  if (offline || !navigator.onLine) return 'off';
+  if (outbox.length || flushing) return 'sync';
+  return 'on';
+}
 function netBar() {
-  const bar = $('#netbar'); if (!bar) return;
-  const n = outbox.length, time = savedAt ? new Date(savedAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
-  if (offline || !navigator.onLine) { bar.hidden = false; bar.className = 'netbar off'; bar.textContent = `Offline · showing your saved copy${time ? ' from ' + time : ''}${n ? ` · ${n} change${n == 1 ? '' : 's'} will sync when you’re back online` : ' · changes you make will sync later'}`; }
-  else if (n) { bar.hidden = false; bar.className = 'netbar sync'; bar.textContent = `Syncing ${n} change${n == 1 ? '' : 's'}…`; }
+  const bar = $('#netbar'), pill = $('#netPill'); if (!bar) return;
+  const n = outbox.length, st = netState(), time = savedAt ? new Date(savedAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+  const waiting = n ? ` · ${n} change${n == 1 ? '' : 's'} will sync when you’re back online` : ' · changes you make will sync later';
+  if (st === 'forced') { bar.hidden = false; bar.className = 'netbar off'; bar.innerHTML = `Offline mode is on · using your saved copy${time ? ' from ' + esc(time) : ''}${n ? ` · ${n} change${n == 1 ? '' : 's'} waiting` : ''} · <button class="barbtn" id="barOn">Go online</button>`; $('#barOn').onclick = () => setForced(false); }
+  else if (st === 'off') { bar.hidden = false; bar.className = 'netbar off'; bar.textContent = `No connection · showing your saved copy${time ? ' from ' + time : ''}${waiting}`; }
+  else if (st === 'sync') { bar.hidden = false; bar.className = 'netbar sync'; bar.textContent = `Syncing ${n} change${n == 1 ? '' : 's'}…`; }
   else bar.hidden = true;
+  if (pill) {
+    pill.hidden = !me; pill.dataset.st = st;
+    pill.querySelector('.lbl').textContent = { forced: 'Offline mode', off: 'Offline', sync: `Syncing ${n}`, on: 'Online' }[st];
+    pill.setAttribute('aria-label', 'Connection: ' + pill.querySelector('.lbl').textContent + '. Open offline settings');
+  }
+  if ($('#netScrim')?.classList.contains('open')) renderNet();
+}
+async function setForced(on) {
+  forced = on; try { localStorage.setItem('wp.forceOffline', on ? '1' : '0'); } catch (e) {}
+  if (on) { offline = true; if (channel) { sb.removeChannel(channel); channel = null; } toast('Offline mode on · Waypoint won’t use any data'); netBar(); render(); }
+  else { offline = !navigator.onLine; netBar(); if (navigator.onLine) { toast('Back online'); await flush(); reload(); subscribe(); } else toast('Offline mode off · waiting for a connection'); }
+}
+async function offlineCounts() {
+  const files = bookings.flatMap(b => b.files.map(f => f.path));
+  let tickets = 0, media = 0;
+  if ('caches' in window) {
+    const c = await caches.open(TICKET_CACHE); for (const p of files) if (await c.match(ticketKey(p))) tickets++;
+    for (const u of mediaUrls()) if (await caches.match(u)) media++;
+  }
+  return { tickets, ticketsAll: files.length, media, mediaAll: mediaUrls().length };
+}
+function mediaUrls() {
+  const t = cur(), list = items.filter(i => i.trip === t?.id && i.photo).map(i => photoUrl(i.photo));
+  for (const p of profiles) if (p.avatar_path) list.push(avatarUrl(p.avatar_path));
+  return [...new Set(list.filter(Boolean))];
+}
+async function renderNet() {
+  const st = netState(), box = $('#netBody'), n = outbox.length;
+  const head = { forced: ['Offline mode is on', 'Waypoint is using only what’s saved on this device and won’t use any data. Changes you make wait here until you go online.'],
+    off: ['No connection', 'You’re seeing the copy saved on this device. Changes you make will sync automatically when you’re back online.'],
+    sync: ['Syncing', 'Sending the changes you made while offline…'],
+    on: ['Online', 'Everything is live and synced across everyone’s devices. A copy is kept on this device for when you lose signal.'] }[st];
+  const time = savedAt ? new Date(savedAt).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'not yet';
+  box.innerHTML = `<div class="nethead" data-st="${st}"><span class="ndot"></span><div><b>${head[0]}</b><p>${head[1]}</p></div></div>
+    <label class="switch"><input type="checkbox" id="forceSw"${forced ? ' checked' : ''}><span class="sl"></span><span><b>Offline mode</b><em>Use only what’s saved on this phone. Handy abroad to avoid roaming data.</em></span></label>
+    <div class="netlist">
+      <div><span>Trip details saved</span><b>${esc(time)}</b></div>
+      <div><span>Tickets &amp; QR codes downloaded</span><b id="nTk">…</b></div>
+      <div><span>Plan photos &amp; profile pictures saved</span><b id="nMd">…</b></div>
+      <div><span>Changes waiting to sync</span><b>${n}</b></div>
+    </div>
+    <div class="acts">${navigator.onLine && !forced ? '<button class="primary" type="button" id="dlAll">Download everything now</button>' : ''}${n && navigator.onLine && !forced ? '<button class="ghost" type="button" id="syncNow">Sync now</button>' : ''}<button class="ghost" type="button" data-close>Close</button></div>
+    <p class="tag" style="white-space:normal;margin:0">Still needs a connection: uploading photos or tickets, album photos you haven’t opened, and parts of the map you haven’t viewed.</p>`;
+  box.querySelector('[data-close]').onclick = closeSheets;
+  $('#forceSw').onchange = e => setForced(e.target.checked);
+  const sn = $('#syncNow'); if (sn) sn.onclick = () => flush();
+  const dl = $('#dlAll'); if (dl) dl.onclick = async () => {
+    dl.disabled = true; dl.textContent = 'Downloading…';
+    await cacheTickets();
+    for (const u of mediaUrls()) { try { await fetch(u, { mode: 'no-cors' }); } catch (e) {} }   // the service worker saves these as they load
+    await new Promise(r => setTimeout(r, 400));
+    dl.textContent = 'All set'; toast('Everything is saved for offline'); renderNet();
+  };
+  const c = await offlineCounts();
+  const tk = $('#nTk'), md = $('#nMd'); if (!tk) return;
+  tk.textContent = c.ticketsAll ? `${c.tickets} of ${c.ticketsAll}${c.tickets === c.ticketsAll ? ' ✓' : ''}` : 'none yet'; tk.classList.toggle('ok', c.ticketsAll > 0 && c.tickets === c.ticketsAll);
+  md.textContent = c.mediaAll ? `${c.media} of ${c.mediaAll}${c.media === c.mediaAll ? ' ✓' : ''}` : 'none yet'; md.classList.toggle('ok', c.mediaAll > 0 && c.media === c.mediaAll);
 }
 // Tickets: download every booking's files to this device so they open with no signal
 const ticketKey = p => location.origin + '/__tickets/' + encodeURIComponent(p);
@@ -175,6 +241,7 @@ async function ticketLocal(paths) {          // object URLs for downloaded ticke
   if (rest.length && navigator.onLine) Object.assign(out, await signUrls(rest));
   return out;
 }
+$('#netPill').onclick = () => { openSheet('#netScrim'); renderNet(); };
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // ── State ──────────────────────────────────────────────────────────
@@ -210,6 +277,7 @@ const fail = err => { console.error(err); toast(isNetErr(err) || !navigator.onLi
 
 // ── Data ───────────────────────────────────────────────────────────
 async function load() {
+  if (forced && useCache()) return;
   const T = ['trips', 'items', 'trip_members', 'profiles', 'bookings', 'trip_photos', 'album_seen'];
   const rs = await Promise.all(T.map(t => sb.from(t).select('*')));
   const err = rs.slice(0, 4).find(r => r.error)?.error;
@@ -249,6 +317,7 @@ function applyRaw(announce) {
 let reloadT; const reload = () => { clearTimeout(reloadT); reloadT = setTimeout(load, 250); };
 
 function subscribe() {
+  if (forced) return;
   if (channel) sb.removeChannel(channel);
   channel = sb.channel('waypoint-sync');
   for (const table of ['trips','items','trip_members','profiles','bookings','trip_photos','album_seen'])
@@ -262,7 +331,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && me
 
 // ── Auth: email + password accounts, with the passenger's name ─────
 function showSignIn(mode = 'in', note = '') {
-  ['#fab','#tripSel','#newTrip','#acct','#vsw'].forEach(s => $(s).hidden = true);
+  ['#fab','#tripSel','#newTrip','#acct','#vsw','#netPill'].forEach(s => $(s).hidden = true);
   sync.textContent = '';
   const up = mode === 'up';
   app.innerHTML = `<section class="welcome auth"><div class="authtxt"><h1>${up ? 'Join the trip' : 'Where are you headed?'}</h1><p>${up ? 'Create your Waypoint account. If someone invited you, use the email they invited and their trip will be waiting.' : 'Sign in to plan trips day by day and see them on every device.'}</p></div>
@@ -317,7 +386,7 @@ function showProfileSetup() {
 }
 function setAcct() {
   const a = $('#acct'), u = avatarUrl(me.avatar);
-  a.hidden = false; a.textContent = u ? '' : initials(me.name || me.email); a.style.setProperty('--h', hue(me.email));
+  a.hidden = false; netBar(); a.textContent = u ? '' : initials(me.name || me.email); a.style.setProperty('--h', hue(me.email));
   a.style.backgroundImage = u ? `url("${u}")` : ''; a.classList.toggle('img', !!u);
 }
 
@@ -380,7 +449,7 @@ function render() {
   if (!cur()) curId = [...trips].sort((a,b) => (a.start||'').localeCompare(b.start||''))[0].id;
   try { localStorage.setItem('wp.trip', curId); } catch (e) {}
   const t = cur(), w = canEdit(t), days = daysOf(t), its = items.filter(i => i.trip === curId), td = today();
-  $('#tripSel').innerHTML = trips.map(x => `<option value="${esc(x.id)}"${x.id === curId ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+  $('#tripSel').innerHTML = trips.map(x => `<option value="${esc(x.id)}"${x.id === curId ? ' selected' : ''}>${esc(x.name)}</option>`).join('') + '<option value="__new">+ New trip…</option>';
   if (!view || (view !== 'all' && view !== 'ideas' && view !== 'map' && view !== 'cal' && !days.includes(view))) view = days.includes(td) ? td : 'all';
   $('#fab').hidden = !w;
   document.body.classList.toggle('calmode', view === 'cal');
@@ -1272,7 +1341,7 @@ $('#delTrip').onclick = async () => {
   if (error) return fail(error);
   curId = null; view = null; toast('Trip deleted'); reload();
 };
-$('#tripSel').onchange = e => { curId = e.target.value; view = null; render(); };
+$('#tripSel').onchange = e => { if (e.target.value === '__new') { e.target.value = curId; return openTrip(); } curId = e.target.value; view = null; render(); };
 
 // ── Passengers (trip owner invites; everyone sees the list) ────────
 const initials = n => (n || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
