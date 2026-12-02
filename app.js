@@ -230,7 +230,11 @@ function render() {
     srow('ideas', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></svg>', '', 'Ideas', 'Not on a day yet', ideas, ' all');
 
   let body = '';
-  if (view === 'all') body = days.map(d => `<section class="dsec">${dayBlock(d, its.filter(i => i.day === d).sort(byPos), td, true, w)}</section>`).join('');
+  if (view === 'all') {
+    const openSet = getOpen(t.id, days, td);
+    body = `<div class="tilebar"><span>${days.length} days · tap a day to open it</span><span><button class="link" id="expAll">Expand all</button> · <button class="link" id="colAll">Collapse all</button></span></div>` +
+      days.map(d => dayTile(d, its.filter(i => i.day === d).sort(byPos), td, w, openSet.has(d))).join('');
+  }
   else if (view === 'ideas') { const l = its.filter(i => !i.day).sort(byPos); body = `<div class="dhead"><div class="dbadge idea">${svg('note')}</div><div class="dh"><h2>Ideas</h2><p class="dtitle">Not on a day yet. Tap one to schedule it.</p></div></div>` + (l.length ? `<ol class="tl">${l.map(card).join('')}</ol>` : emptyBox('No ideas saved', 'Park places you might visit here, then move them onto a day.', w ? '' : undefined)); }
   else body = dayBlock(view, its.filter(i => i.day === view).sort(byPos), td, false, w);
 
@@ -245,12 +249,41 @@ function render() {
 
   app.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; render(); window.scrollTo({top: Math.min(window.scrollY, app.querySelector('.layout').offsetTop - 70)}); });
   app.querySelectorAll('.card').forEach(b => b.onclick = e => { if (e.target.closest('a')) return; openItem(items.find(i => i.id === b.dataset.id)); });
-  app.querySelectorAll('[data-title]').forEach(b => b.onclick = () => openTitle(b.dataset.title));
+  app.querySelectorAll('[data-title]').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); openTitle(b.dataset.title); });
+  app.querySelectorAll('details.dtile').forEach(dt => dt.addEventListener('toggle', () => { const o = getOpen(t.id, days, td); dt.open ? o.add(dt.dataset.day) : o.delete(dt.dataset.day); saveOpen(t.id, o); }));
+  const ea = $('#expAll'), ca = $('#colAll');
+  if (ea) ea.onclick = () => { saveOpen(t.id, new Set(days)); render(); };
+  if (ca) ca.onclick = () => { saveOpen(t.id, new Set()); render(); };
   app.querySelectorAll('[data-add]').forEach(b => b.onclick = e => { e.preventDefault(); openItem(null, b.dataset.add); });
   const et = $('#editTrip'); if (et) et.onclick = () => openTrip(t);
   const pb = $('#paxBtn'); if (pb) pb.onclick = () => openPax(t);
   app.querySelectorAll('.paxp').forEach(x => x.onclick = () => openPax(t));
   const on = app.querySelector('.chip.on'); if (on) on.scrollIntoView({ inline:'center', block:'nearest' });
+}
+// ── Collapsible day tiles (Whole trip view) ────────────────────────
+const openMem = {};
+function getOpen(tripId, days, td) {
+  if (openMem[tripId]) return openMem[tripId];
+  let v = null; try { v = JSON.parse(localStorage.getItem('wp.open.' + tripId)); } catch (e) {}
+  return openMem[tripId] = new Set(Array.isArray(v) ? v : (days.includes(td) ? [td] : []));
+}
+function saveOpen(tripId, set) { openMem[tripId] = set; try { localStorage.setItem('wp.open.' + tripId, JSON.stringify([...set])); } catch (e) {} }
+function dayTile(d, l, td, w, open) {
+  const title = cur()?.titles?.[d] || '';
+  const timed = l.filter(i => i.start).map(i => i.start).sort();
+  const span = timed.length ? `${t12(timed[0])}${timed.length > 1 ? ' – ' + t12(timed[timed.length - 1]) : ''}` : '';
+  const prev = l.slice(0, 4).map(i => `<span class="pv ${ICON[i.type] ? i.type : 'note'}"><i></i>${esc(i.title)}</span>`).join('') + (l.length > 4 ? `<span class="pvmore">+${l.length - 4} more</span>` : '');
+  const chev = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  let list = '', nowDone = d !== td; const n = new Date(), nowT = `${pad(n.getHours())}:${pad(n.getMinutes())}`;
+  for (const i of l) { if (!nowDone && i.start && i.start > nowT) { list += `<li class="now" aria-label="Now"><b>Now</b><i></i></li>`; nowDone = true; } list += card(i); }
+  return `<details class="dtile${d === td ? ' istoday' : ''}${l.length ? '' : ' empty-day'}" data-day="${esc(d)}"${open ? ' open' : ''}>
+    <summary><div class="dhead"><div class="dbadge"><small>${fmt(d,{month:'short'})}</small><b>${fmt(d,{day:'numeric'})}</b></div>
+      <div class="dh"><h2>${fmt(d,{weekday:'long'})}${d === td ? ' <span class="pill">Today</span>' : ''}</h2>${title ? `<p class="dtitle">${esc(title)}</p>` : (l.length ? '' : '<p class="dtitle">Free day</p>')}</div>
+      <div class="dmeta"><span class="dcount">${l.length ? `${l.length} plan${l.length == 1 ? '' : 's'}` : 'Nothing planned'}</span>${span ? `<span class="dspan">${span}</span>` : ''}</div>${chev}</div>
+      ${l.length ? `<div class="preview">${prev}</div>` : ''}</summary>
+    <div class="dbody">${w ? `<div class="dtools"><button class="link" data-title="${esc(d)}">${title ? 'Rename day' : '+ Name this day'}</button>${w ? ` · <button class="link" data-add="${esc(d)}">+ Add a plan</button>` : ''}</div>` : ''}
+      ${l.length ? `<ol class="tl">${list}</ol>` : `<p class="free">Nothing planned yet.</p>`}</div>
+  </details>`;
 }
 function emptyBox(h, p, d) { return `<div class="empty"><strong>${h}</strong>${p}${d !== undefined ? `<div style="margin-top:12px"><button class="ghost" data-add="${esc(d)}">+ Add something</button></div>` : ''}</div>`; }
 function dayBlock(d, l, td, compact, w) {
