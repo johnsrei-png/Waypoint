@@ -96,7 +96,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && me
 
 // ── Auth: email + password accounts, with the passenger's name ─────
 function showSignIn(mode = 'in', note = '') {
-  ['#fab','#tripSel','#newTrip','#acct'].forEach(s => $(s).hidden = true);
+  ['#fab','#tripSel','#newTrip','#acct','#topMap'].forEach(s => $(s).hidden = true);
   sync.textContent = '';
   const up = mode === 'up';
   app.innerHTML = `<section class="welcome auth"><div class="authtxt"><h1>${up ? 'Join the trip' : 'Where are you headed?'}</h1><p>${up ? 'Create your Waypoint account. If someone invited you, use the email they invited and their trip will be waiting.' : 'Sign in to plan trips day by day and see them on every device.'}</p></div>
@@ -135,7 +135,7 @@ function showSignIn(mode = 'in', note = '') {
 
 // First sign-in without a name (e.g. accounts made before passengers existed)
 function showProfileSetup() {
-  ['#fab','#tripSel','#newTrip'].forEach(s => $(s).hidden = true);
+  ['#fab','#tripSel','#newTrip','#topMap'].forEach(s => $(s).hidden = true);
   app.innerHTML = `<section class="welcome auth"><div class="authtxt"><h1>One more thing</h1><p>Add your name so your fellow passengers know who’s who. Set a password too, so you can sign in on any device without waiting for an email.</p></div>
     <div class="authcard"><form class="signin" id="profForm"><div class="row"><label>First name<input name="first" required autocomplete="given-name" maxlength="40"></label><label>Last name<input name="last" required autocomplete="family-name" maxlength="40"></label></div>
     <label>Password <span class="opt">(optional)</span><input type="password" name="password" minlength="6" autocomplete="new-password" placeholder="At least 6 characters"></label>
@@ -195,6 +195,7 @@ $('#signOut').onclick = async () => { closeSheets(); await sb.auth.signOut(); };
 function render() {
   if (!loaded || !me) return;
   $('#tripSel').hidden = !trips.length; $('#newTrip').hidden = !trips.length;
+  $('#topMap').hidden = !trips.length;
   if (!trips.length) {
     $('#fab').hidden = true;
     app.innerHTML = `<section class="welcome"><h1>Where are you headed?</h1><p>Make a trip, then add flights, stays, sights and meals to each day. Trips others share with you will show up here too.</p><button class="primary" id="firstTrip">Plan your first trip</button></section>`;
@@ -207,6 +208,7 @@ function render() {
   $('#tripSel').innerHTML = trips.map(x => `<option value="${esc(x.id)}"${x.id === curId ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
   if (!view || (view !== 'all' && view !== 'ideas' && view !== 'map' && !days.includes(view))) view = days.includes(td) ? td : 'all';
   $('#fab').hidden = !w;
+  { const tm = $('#topMap'), onMap = view === 'map'; tm.classList.toggle('on', onMap); tm.querySelector('.lbl').textContent = onMap ? 'Itinerary' : 'Map'; tm.setAttribute('aria-label', onMap ? 'Back to itinerary' : 'Map'); }
 
   // ── Header stats ──
   let count = { big:'', small:'' };
@@ -408,6 +410,13 @@ function card(i) {
   const meta = [i.conf ? `<span class="tag">Conf. <b>${esc(i.conf)}</b></span>` : '', parseFloat(i.cost) ? `<span class="tag">${esc(money(parseFloat(i.cost), t?.cur))}</span>` : '', link].filter(Boolean).join('');
   return `<li class="it ${tp}${i.done ? ' done' : ''}"><div class="time">${i.start ? esc(t12(i.start)) : ''}${i.end ? `<small>to ${esc(t12(i.end))}</small>` : ''}</div><div class="dot">${svg(tp)}</div><button class="card" data-id="${esc(i.id)}"><span class="tlabel">${ICON[tp][0]}</span><h3>${esc(i.title)}</h3>${map}${i.notes ? `<p>${esc(i.notes)}</p>` : ''}${meta ? `<div class="tags">${meta}</div>` : ''}</button></li>`;
 }
+
+$('#topMap').onclick = () => {
+  if (view === 'map') { view = lastListView || 'all'; }
+  else { lastListView = view; if (view && view !== 'all' && view !== 'ideas' && view !== 'map') mapDay = view; view = 'map'; }
+  render(); window.scrollTo({ top: 0 });
+};
+let lastListView = null;
 
 // ── Sheets ─────────────────────────────────────────────────────────
 function openSheet(id) { $(id).classList.add('open'); setTimeout(() => $(id).querySelector('input:not([type=radio]):not(:disabled),select:not(:disabled)')?.focus(), 60); }

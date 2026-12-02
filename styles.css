@@ -277,3 +277,11 @@ textarea{min-height:84px;resize:vertical}
 .leaflet-container{font-family:Jost,system-ui,sans-serif}
 @media(max-width:820px){.mapwrap{grid-template-columns:minmax(0,1fr);height:auto}#map{height:58vh}.mlist{border-left:0;border-top:1px solid var(--line);max-height:none}}
 .mnum:empty{width:14px;height:14px;margin:0 6px}
+
+/* top-bar map toggle */
+.topmap{display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--transit);border-color:color-mix(in srgb,var(--transit) 45%,var(--line))}
+.topmap svg{width:20px;height:20px}
+.topmap .ic-list,.topmap.on .ic-map{display:none}
+.topmap.on .ic-list{display:block}
+.topmap.on{background:var(--transit);color:#fff;border-color:var(--transit)}
+@media(max-width:560px){.topmap .lbl{display:none}.topmap{padding:0;justify-content:center}}
