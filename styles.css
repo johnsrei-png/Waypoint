@@ -651,3 +651,29 @@ body.ovopen{overflow:hidden}
 .lsticky{position:sticky;top:0;z-index:2;background:var(--panel);padding-top:14px;margin:0 -2px;padding-inline:2px}
 .tdnext .acts>*{flex:1 1 auto;justify-content:center;white-space:nowrap;padding:0 16px}
 @media(max-width:560px){.tdmain{grid-template-columns:3.6em 1.5em minmax(0,1fr)}}
+
+/* lists: people & privacy */
+.ladd{grid-template-columns:minmax(0,1fr) auto}
+.lforrow,.ledit{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lforrow>span,.ledit>span{font-size:13px;color:var(--mute);font-weight:600}
+.pchips{display:flex;flex-wrap:wrap;gap:6px}
+.pc{display:inline-flex;align-items:center;gap:5px;min-height:34px;border:1px solid var(--line);border-radius:999px;background:var(--panel);padding:0 11px 0 6px;font:inherit;font-size:14px;font-weight:500;color:var(--ink);cursor:pointer}
+.pc:first-child{padding-left:11px}
+.pc.on{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.pc.lock{padding-left:9px}.pc svg{width:15px;height:15px}
+.pc .av.sm{width:22px;height:22px;font-size:10px}
+.ledit{background:var(--bg);border-radius:12px;padding:10px;margin:4px 0 8px}
+.danger2{color:var(--red);border-color:color-mix(in srgb,var(--red) 40%,var(--line));margin-left:auto}
+.lrow{grid-template-columns:28px minmax(0,1fr) auto 32px}
+.lrow.notme .ltx{color:var(--mute)}
+.lrow .pchk:disabled{opacity:.35;cursor:default}
+.lfor{font-size:13px;color:var(--mute);white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis}
+.lppl{display:inline-flex;align-items:center}
+.lp{position:relative;margin-left:-6px}.lp:first-child{margin-left:0}
+.lp .av{box-shadow:0 0 0 2px var(--panel);opacity:.45;filter:grayscale(.6)}
+.lp.ok .av{opacity:1;filter:none}
+.lp.ok::after{content:"✓";position:absolute;right:-3px;bottom:-3px;width:12px;height:12px;border-radius:50%;background:#16a34a;color:#fff;font-size:8px;line-height:12px;text-align:center;font-weight:700;box-shadow:0 0 0 1.5px var(--panel)}
+.lppl em{font-style:normal;font-size:12px;color:var(--mute);margin-left:6px}
+.lx{opacity:.6;font-size:18px}
+.lgrp h3 .lk{width:15px;height:15px}
+@media(max-width:560px){.ladd{grid-template-columns:minmax(0,1fr) auto}.ladd button[type=submit]{grid-column:auto}.lrow{grid-template-columns:28px minmax(0,1fr) 32px}.lfor,.lppl{grid-column:2;grid-row:2}}

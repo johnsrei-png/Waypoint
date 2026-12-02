@@ -115,7 +115,7 @@ function queueWrite(table, steps) {
   return Promise.resolve({ data: single ? (Array.isArray(payload) ? payload[0] : payload) : (payload ? [].concat(payload) : null), error: null, queued: true });
 }
 function saveOutbox() { try { localStorage.setItem(OUT_KEY, JSON.stringify(outbox)); } catch (e) {} netBar(); }
-const KEYS = { trip_members: ['trip_id', 'email'], album_seen: ['user_id', 'trip_id'] };
+const KEYS = { trip_members: ['trip_id', 'email'], album_seen: ['user_id', 'trip_id'], trip_list_checks: ['item_id', 'email'] };
 function applyLocal(table, steps) {
   if (!raw) return;
   const rows = raw[table] = raw[table] || [];
@@ -278,7 +278,7 @@ const fail = err => { console.error(err); toast(isNetErr(err) || !navigator.onLi
 // ── Data ───────────────────────────────────────────────────────────
 async function load() {
   if (forced && useCache()) return;
-  const T = ['trips', 'items', 'trip_members', 'profiles', 'bookings', 'trip_photos', 'album_seen', 'trip_lists'];
+  const T = ['trips', 'items', 'trip_members', 'profiles', 'bookings', 'trip_photos', 'album_seen', 'trip_lists', 'trip_list_checks'];
   const rs = await Promise.all(T.map(t => sb.from(t).select('*')));
   const err = rs.slice(0, 4).find(r => r.error)?.error;
   if (err) {
@@ -288,7 +288,7 @@ async function load() {
     return;
   }
   const fresh = {}; T.forEach((t, k) => { fresh[t] = rs[k].error ? null : rs[k].data; });
-  listsReady = !!fresh.trip_lists; bookingsReady = !!fresh.bookings; albumReady = !!fresh.trip_photos; seenDb = !!fresh.album_seen;
+  listsReady = !!fresh.trip_lists && !!fresh.trip_list_checks; bookingsReady = !!fresh.bookings; albumReady = !!fresh.trip_photos; seenDb = !!fresh.album_seen;
   for (const t of T) fresh[t] = fresh[t] || [];
   raw = fresh;
   for (const o of outbox) applyLocal(o.table, o.steps);          // keep changes that haven't synced yet
@@ -308,7 +308,7 @@ function useCache() {
 function applyRaw(announce) {
   const before = new Set(album.map(p => p.id)), firstLoad = !albumLoaded;
   trips = raw.trips.map(tripRow); items = raw.items.map(itemRow); members = raw.trip_members; profiles = raw.profiles;
-  bookings = raw.bookings.map(bookRow); album = raw.trip_photos; albumLoaded = true; lists = raw.trip_lists || [];
+  bookings = raw.bookings.map(bookRow); album = raw.trip_photos; albumLoaded = true; lists = raw.trip_lists || []; listChecks = raw.trip_list_checks || [];
   for (const r of raw.album_seen) if (String(r.seen_at) > (albumSeen[r.trip_id] || '')) albumSeen[r.trip_id] = r.seen_at;
   if (announce && !firstLoad) announcePhotos(album.filter(p => !before.has(p.id) && p.user_id !== me.id));
   loaded = true; render(); netBar();
@@ -320,7 +320,7 @@ function subscribe() {
   if (forced) return;
   if (channel) sb.removeChannel(channel);
   channel = sb.channel('waypoint-sync');
-  for (const table of ['trips','items','trip_members','profiles','bookings','trip_photos','album_seen'])
+  for (const table of ['trips','items','trip_members','profiles','bookings','trip_photos','album_seen','trip_lists','trip_list_checks'])
     channel.on('postgres_changes', { event:'*', schema:'public', table }, reload);
   channel.subscribe(status => {
     sync.textContent = status === 'SUBSCRIBED' ? 'Synced across your devices' : status === 'CLOSED' ? '' : 'Reconnecting…';
@@ -466,7 +466,7 @@ function render() {
   const shared = members.filter(m => m.trip_id === t.id).length;
   const role = isOwner(t) ? '' : `<span class="badge">${w ? 'Passenger · can edit' : 'Passenger · view only'}</span>`;
   const stat = (big, small, cls='') => `<div class="stat${cls}"><b>${esc(big)}</b><span>${esc(small)}</span></div>`;
-  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat${unreadPhotos(t).length ? ' hasnew' : ''}" id="statAlbum" aria-label="Trip photo album${unreadPhotos(t).length ? ', ' + unreadPhotos(t).length + ' new' : ''}">${unreadPhotos(t).length ? `<i class="newbadge">${unreadPhotos(t).length} new</i>` : ''}<b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + (() => { const pk = lists.filter(x => x.trip_id === t.id && x.list === 'packing'), dn = pk.filter(x => x.done).length; return `<button class="stat link-stat" id="statLists" aria-label="Packing and to-do lists"><b>${pk.length ? dn + '/' + pk.length : '0'}</b><span>packed <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>`; })() + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
+  const stats = stat(count.big, count.small, ' hot') + stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat${unreadPhotos(t).length ? ' hasnew' : ''}" id="statAlbum" aria-label="Trip photo album${unreadPhotos(t).length ? ', ' + unreadPhotos(t).length + ' new' : ''}">${unreadPhotos(t).length ? `<i class="newbadge">${unreadPhotos(t).length} new</i>` : ''}<b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + (() => { const pk = lists.filter(x => x.trip_id === t.id && x.list === 'packing' && listFor(x, me.email)), dn = pk.filter(x => isTicked(x, me.email)).length; return `<button class="stat link-stat" id="statLists" aria-label="Packing and to-do lists"><b>${pk.length ? dn + '/' + pk.length : '0'}</b><span>packed <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>`; })() + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
   const nDay = d => its.filter(i => i.day === d).length;
 
   // ── Day navigation: chips on phones, sidebar on wide screens ──
@@ -938,7 +938,11 @@ function initToday(t) {
 setInterval(() => { if (view === 'today' && me && !document.querySelector('.scrim.open') && $('#listsOv').hidden && $('#bookOv').hidden) render(); }, 60000);
 
 // ── Packing & to-do lists (shared; everyone on the trip can tick things off) ──
-let lists = [], listsReady = false, listTab = 'packing', listWho = 'all';
+let lists = [], listChecks = [], listsReady = false, listTab = 'packing', listWho = 'mine', listFor_ = [], listPriv = false, listEdit = null;
+const assigneesOf = x => (Array.isArray(x.assignees) && x.assignees.length) ? x.assignees : (x.assignee ? [x.assignee] : []);
+const listFor = (x, email) => x.private ? x.created_by === me.id : (!assigneesOf(x).length || assigneesOf(x).includes(email));
+const packedBy = x => listChecks.filter(c => c.item_id === x.id).map(c => c.email);
+const isTicked = (x, email) => x.list === 'packing' ? packedBy(x).includes(email) : !!x.done;
 const LIST_TABS = { packing: 'Packing', todo: 'To-do' };
 const SUGGEST = {
   packing: [['Documents', ['Passport', 'Phone & charger', 'Credit cards (no foreign transaction fee)', 'Some pounds in cash', 'Printed or saved copies of bookings']],
@@ -953,49 +957,89 @@ $('#listsOv').addEventListener('click', e => { if (e.target.id === 'listsOv' || 
 function renderLists() {
   const t = cur(); if (!t) return closeLists();
   const box = $('#listsBody');
-  if (!listsReady) { $('#listsSub').textContent = ''; box.innerHTML = `<div class="empty"><strong>One setup step left</strong>Run <code>supabase/10-lists.sql</code> in Supabase’s SQL Editor, then reload.</div>`; return; }
+  if (!listsReady) { $('#listsSub').textContent = ''; box.innerHTML = `<div class="empty"><strong>One setup step left</strong>Run <code>supabase/11-lists-people.sql</code> in Supabase’s SQL Editor, then reload.</div>`; return; }
+  const pack = listTab === 'packing', mine = me.email;
+  const pax = passengers(t).filter(x => x.email), nameOf = e => (pax.find(x => x.email === e)?.name || e.split('@')[0]);
+  const first = e => e === mine ? 'Me' : nameOf(e).split(' ')[0];
   const all = lists.filter(x => x.trip_id === t.id && x.list === listTab).sort((a, b) => (a.pos ?? 0) - (b.pos ?? 0) || String(a.created_at).localeCompare(String(b.created_at)));
-  const pax = passengers(t);
-  const whoName = k => !k ? 'Everyone' : (pax.find(x => x.email === k || x.key === k)?.name || k.split('@')[0]);
-  const mineKey = me.email;
-  const shown = listWho === 'mine' ? all.filter(x => !x.assignee || x.assignee === mineKey) : all;
-  const done = all.filter(x => x.done).length;
-  $('#listsSub').textContent = `${t.name} · ${done} of ${all.length} ${listTab === 'packing' ? 'packed' : 'done'}`;
-  $('#listsBar').style.width = all.length ? done / all.length * 100 + '%' : '0';
-  const groups = {}; for (const x of shown) (groups[x.assignee || ''] = groups[x.assignee || ''] || []).push(x);
-  const order = Object.keys(groups).sort((a, b) => (a === '' ? -1 : b === '' ? 1 : a === mineKey ? -1 : b === mineKey ? 1 : whoName(a).localeCompare(whoName(b))));
-  const opts = `<option value="">Everyone</option>${pax.map(x => `<option value="${esc(x.email || '')}">${esc(x.name || x.email)}${x.email === mineKey ? ' (me)' : ''}</option>`).join('')}`;
+  const shown = listWho === 'mine' ? all.filter(x => listFor(x, mine)) : all;
+  // progress: mine = my ticks; everyone = every person's tick on every item that applies to them
+  const people = x => x.private ? [mine] : (assigneesOf(x).length ? assigneesOf(x) : pax.map(p => p.email));
+  let doneN = 0, totalN = 0;
+  if (listWho === 'mine') { totalN = shown.length; doneN = shown.filter(x => isTicked(x, mine)).length; }
+  else for (const x of shown) { if (pack) { const ps = people(x); totalN += ps.length; doneN += ps.filter(e => packedBy(x).includes(e)).length; } else { totalN++; doneN += x.done ? 1 : 0; } }
+  $('#listsSub').textContent = `${t.name} · ${listWho === 'mine' ? 'You: ' : 'Everyone: '}${doneN} of ${totalN} ${pack ? 'packed' : 'done'}`;
+  $('#listsBar').style.width = totalN ? doneN / totalN * 100 + '%' : '0';
+  const label = x => x.private ? 'Only me' : assigneesOf(x).length ? assigneesOf(x).map(first).join(', ') : 'Everyone';
+  const groupKey = x => x.private ? '~private' : assigneesOf(x).length ? [...assigneesOf(x)].sort().join('|') : '';
+  const groups = {}; for (const x of shown) (groups[groupKey(x)] = groups[groupKey(x)] || []).push(x);
+  const order = Object.keys(groups).sort((a, b) => (a === '' ? -1 : b === '' ? 1 : a === '~private' ? -1 : b === '~private' ? 1 : a.localeCompare(b)));
+  const gTitle = k => k === '' ? 'Everyone' : k === '~private' ? 'Private · only you can see these' : k.split('|').map(first).join(' & ');
+  const chips = (sel, priv, attr) => `<div class="pchips" ${attr}><button type="button" class="pc${!priv && !sel.length ? ' on' : ''}" data-pc="">Everyone</button>${pax.map(p => `<button type="button" class="pc${!priv && sel.includes(p.email) ? ' on' : ''}" data-pc="${esc(p.email)}">${avatar(p.name || p.email, p.email, ' sm')}${esc(p.email === mine ? 'Me' : (p.name || p.email).split(' ')[0])}</button>`).join('')}<button type="button" class="pc lock${priv ? ' on' : ''}" data-pc="~private"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>Private</button></div>`;
+  const whoCluster = x => {
+    if (!pack || listWho === 'mine') return `<span class="lfor">${esc(label(x))}</span>`;
+    const ps = people(x), pb = packedBy(x);
+    return `<span class="lppl" title="${esc(ps.map(e => first(e) + (pb.includes(e) ? ' ✓' : '')).join(', '))}">${ps.map(e => `<span class="lp${pb.includes(e) ? ' ok' : ''}">${avatar(nameOf(e), e, ' sm')}</span>`).join('')}<em>${ps.filter(e => pb.includes(e)).length}/${ps.length}</em></span>`;
+  };
   const have = new Set(all.map(x => x.text.toLowerCase()));
   const sugg = SUGGEST[listTab].map(([g, xs]) => [g, xs.filter(x => !have.has(x.toLowerCase()))]).filter(([, xs]) => xs.length);
   box.innerHTML = `<div class="lsticky"><div class="lstop"><div class="seg lseg">${Object.entries(LIST_TABS).map(([k, v]) => `<button type="button" data-tab="${k}" class="${listTab === k ? 'on' : ''}">${v}</button>`).join('')}</div>
-      <div class="seg lseg2"><button type="button" data-who="all" class="${listWho === 'all' ? 'on' : ''}">Everyone’s</button><button type="button" data-who="mine" class="${listWho === 'mine' ? 'on' : ''}">Mine</button></div></div>
-    <form class="ladd" id="lAdd"><input name="text" maxlength="140" placeholder="${listTab === 'packing' ? 'Add something to pack…' : 'Add a to-do…'}" aria-label="New item"><select name="who" aria-label="Who’s responsible">${opts}</select><button class="primary" type="submit">Add</button></form></div>
-    ${order.length ? order.map(k => `<section class="lgrp"><h3>${k ? avatar(whoName(k), k, ' sm') : ''}${esc(whoName(k))}<em>${groups[k].filter(x => x.done).length}/${groups[k].length}</em></h3>${groups[k].map(x => `<div class="lrow${x.done ? ' done' : ''}"><button class="pchk" data-lchk="${esc(x.id)}" role="checkbox" aria-checked="${!!x.done}" aria-label="${esc(x.text)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button><span class="ltx">${esc(x.text)}${x.done && x.done_by && x.done_by !== me.id ? `<em> · ${esc(personName(x.done_by).split(' ')[0])}</em>` : ''}</span><select class="lwho" data-lwho="${esc(x.id)}" aria-label="Who">${opts.replace(`value="${esc(x.assignee || '')}"`, `value="${esc(x.assignee || '')}" selected`)}</select><button class="lx" data-ldel="${esc(x.id)}" aria-label="Delete ${esc(x.text)}">×</button></div>`).join('')}</section>`).join('')
-      : `<div class="empty"><strong>${listWho === 'mine' ? 'Nothing assigned to you' : 'Nothing here yet'}</strong>${listWho === 'mine' ? 'Items for “Everyone” show here too.' : 'Add your own items above, or start from the suggestions below.'}</div>`}
-    ${sugg.length ? `<details class="lsugg"${all.length ? '' : ' open'}><summary>Suggestions for ${esc(t.place || 'this trip')} in December</summary>${sugg.map(([g, xs]) => `<div class="sg"><b>${esc(g)}</b>${xs.map(x => `<label><input type="checkbox" value="${esc(x)}" checked> ${esc(x)}</label>`).join('')}</div>`).join('')}<button class="ghost" type="button" id="addSugg">Add checked items for everyone</button></details>` : ''}`;
-  box.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { listTab = b.dataset.tab; renderLists(); });
+      <div class="seg lseg2"><button type="button" data-who="mine" class="${listWho === 'mine' ? 'on' : ''}">Mine</button><button type="button" data-who="all" class="${listWho === 'all' ? 'on' : ''}">Everyone</button></div></div>
+    <form class="ladd" id="lAdd"><input name="text" maxlength="140" placeholder="${pack ? 'Add something to pack…' : 'Add a to-do…'}" aria-label="New item"><button class="primary" type="submit">Add</button>
+      <div class="lforrow"><span>For</span>${chips(listFor_, listPriv, 'id="newFor"')}</div></form></div>
+    ${order.length ? order.map(k => `<section class="lgrp"><h3>${k === '~private' ? '<svg viewBox="0 0 24 24" class="lk" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' : ''}${esc(gTitle(k))}<em>${listWho === 'all' && pack ? (() => { let d = 0, n = 0; for (const x of groups[k]) { const ps = people(x); n += ps.length; d += ps.filter(e => packedBy(x).includes(e)).length; } return `${d}/${n} packed`; })() : `${groups[k].filter(x => isTicked(x, mine)).length}/${groups[k].length}`}</em></h3>
+      ${groups[k].map(x => { const me4 = listFor(x, mine), tick = isTicked(x, mine); return `<div class="lrow${tick ? ' done' : ''}${me4 ? '' : ' notme'}">
+        <button class="pchk" data-lchk="${esc(x.id)}" role="checkbox" aria-checked="${tick}" aria-label="${esc(x.text)}"${me4 || !pack ? '' : ' disabled title="Not on your list"'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <span class="ltx">${esc(x.text)}${!pack && x.done && x.done_by && x.done_by !== me.id ? `<em> · ${esc(personName(x.done_by).split(' ')[0])}</em>` : ''}</span>
+        ${whoCluster(x)}<button class="lx" data-ledit="${esc(x.id)}" aria-label="Edit ${esc(x.text)}">⋯</button></div>
+        ${listEdit === x.id ? `<div class="ledit"><span>For</span>${chips(assigneesOf(x), x.private, `data-editfor="${esc(x.id)}"`)}<button class="ghost sm danger2" data-ldel="${esc(x.id)}">Delete</button></div>` : ''}`; }).join('')}</section>`).join('')
+      : `<div class="empty"><strong>${listWho === 'mine' ? 'Nothing on your list yet' : 'Nothing here yet'}</strong>Add items above${sugg.length ? ', or start from the suggestions below' : ''}.</div>`}
+    ${sugg.length ? `<details class="lsugg"${all.length ? '' : ' open'}><summary>Suggestions for ${esc(t.place || 'this trip')} in December</summary>${sugg.map(([g, xs]) => `<div class="sg"><b>${esc(g)}</b>${xs.map(x => `<label><input type="checkbox" value="${esc(x)}" checked> ${esc(x)}</label>`).join('')}</div>`).join('')}<button class="ghost" type="button" id="addSugg">Add checked items for everyone</button>${pack ? '<p class="tag" style="margin:6px 0 0;white-space:normal">Each person ticks their own copy as they pack.</p>' : ''}</details>` : ''}`;
+  // chip pickers (new item and edit)
+  const wire = (el, sel, priv, onChange) => el.querySelectorAll('[data-pc]').forEach(b => b.onclick = () => {
+    const v = b.dataset.pc;
+    if (v === '~private') { priv = !priv; if (priv) sel = []; }
+    else if (v === '') { sel = []; priv = false; }
+    else { priv = false; sel = sel.includes(v) ? sel.filter(e => e !== v) : [...sel, v]; if (pax.length && sel.length === pax.length) sel = []; }
+    onChange(sel, priv);
+  });
+  wire($('#newFor'), listFor_, listPriv, (sel, priv) => { listFor_ = sel; listPriv = priv; const v = $('#lAdd').text.value; renderLists(); $('#lAdd').text.value = v; $('#lAdd').text.focus(); });
+  box.querySelectorAll('[data-editfor]').forEach(el => { const x = lists.find(y => y.id === el.dataset.editfor);
+    wire(el, assigneesOf(x), !!x.private, async (sel, priv) => {
+      if (priv && x.created_by !== me.id) return toast('Only the person who added this can make it private');
+      const { error } = await sb.from('trip_lists').update({ assignees: sel, private: priv, assignee: null }).eq('id', x.id);
+      if (error) return fail(error); Object.assign(x, { assignees: sel, private: priv }); renderLists(); reload(); }); });
+  box.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { listTab = b.dataset.tab; listEdit = null; renderLists(); });
   box.querySelectorAll('[data-who]').forEach(b => b.onclick = () => { listWho = b.dataset.who; renderLists(); });
+  box.querySelectorAll('[data-ledit]').forEach(b => b.onclick = () => { listEdit = listEdit === b.dataset.ledit ? null : b.dataset.ledit; renderLists(); });
   $('#lAdd').onsubmit = async e => {
     e.preventDefault(); const f = e.target, text = f.text.value.trim(); if (!text) return;
-    const { error } = await sb.from('trip_lists').insert({ trip_id: t.id, list: listTab, text, assignee: f.who.value || null, pos: Date.now() / 1e3 });
-    if (error) return fail(error); const who = f.who.value; f.text.value = ''; f.text.focus(); reload(); f.who.value = who;
+    const { error } = await sb.from('trip_lists').insert({ trip_id: t.id, list: listTab, text, assignees: listPriv ? [] : listFor_, private: listPriv, created_by: me.id, pos: Date.now() / 1e3 });
+    if (error) return fail(error); f.text.value = ''; reload(); setTimeout(() => $('#lAdd')?.text.focus(), 300);
   };
   box.querySelectorAll('[data-lchk]').forEach(b => b.onclick = async () => {
     const x = lists.find(y => y.id === b.dataset.lchk); if (!x) return;
-    const done = !x.done; x.done = done; x.done_by = done ? me.id : null; renderLists();
-    const { error } = await sb.from('trip_lists').update({ done, done_by: x.done_by }).eq('id', x.id);
-    if (error) { x.done = !done; renderLists(); return fail(error); } render();
+    let error;
+    if (pack) {
+      const on = !packedBy(x).includes(mine);
+      if (on) listChecks.push({ item_id: x.id, email: mine }); else listChecks = listChecks.filter(c => !(c.item_id === x.id && c.email === mine));
+      renderLists(); render();
+      ({ error } = on ? await sb.from('trip_list_checks').insert({ item_id: x.id, email: mine }) : await sb.from('trip_list_checks').delete().eq('item_id', x.id).eq('email', mine));
+    } else {
+      const done = !x.done; x.done = done; x.done_by = done ? me.id : null; renderLists();
+      ({ error } = await sb.from('trip_lists').update({ done, done_by: x.done_by }).eq('id', x.id));
+    }
+    if (error) { fail(error); reload(); }
   });
-  box.querySelectorAll('[data-lwho]').forEach(s => s.onchange = async () => { const { error } = await sb.from('trip_lists').update({ assignee: s.value || null }).eq('id', s.dataset.lwho); if (error) return fail(error); reload(); });
   box.querySelectorAll('[data-ldel]').forEach(b => b.onclick = async () => {
     const x = lists.find(y => y.id === b.dataset.ldel); if (!x) return;
     const { error } = await sb.from('trip_lists').delete().eq('id', x.id); if (error) return fail(error);
-    reload(); toast(`Removed “${x.text}”`, async () => { const { id, ...rest } = x; await sb.from('trip_lists').insert({ ...rest }); reload(); });
+    listEdit = null; reload(); toast(`Removed “${x.text}”`, async () => { const { id, ...rest } = x; await sb.from('trip_lists').insert({ ...rest, created_by: me.id }); reload(); });
   });
   const as = $('#addSugg'); if (as) as.onclick = async () => {
     const picked = [...box.querySelectorAll('.lsugg input:checked')].map(i => i.value); if (!picked.length) return;
     as.disabled = true; const base = Date.now() / 1e3;
-    const { error } = await sb.from('trip_lists').insert(picked.map((text, k) => ({ trip_id: t.id, list: listTab, text, assignee: null, pos: base + k })));
+    const { error } = await sb.from('trip_lists').insert(picked.map((text, k) => ({ trip_id: t.id, list: listTab, text, assignees: [], private: false, created_by: me.id, pos: base + k })));
     if (error) { as.disabled = false; return fail(error); }
     toast(`Added ${picked.length} item${picked.length == 1 ? '' : 's'}`); reload();
   };
