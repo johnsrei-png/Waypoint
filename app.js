@@ -2129,7 +2129,10 @@ $('#avRm').onclick = async () => {
 const profById = id => profiles.find(p => p.id === id);
 const profByEmail = e => profiles.find(p => (p.email || '').toLowerCase() === e);
 // ── Phone notifications (web push) ─────────────────────────────────
-const VAPID_PUBLIC = 'BBMsaXJIB56XcsxrnNxCpIKub22QY3ON4mxX4yJT49nPwgxdtg7HcLq3j90_uKq-R6KzdSRvp4YHcnI3wCMy1Os';
+// the public half of the notification key comes from the Supabase function (the private half never leaves Supabase)
+const NOTIFY_URL = 'https://nkrdezaxxxycdklroeop.supabase.co/functions/v1/notify';
+let vapidKey = null;
+async function vapidPublic() { if (!vapidKey) { const r = await fetch(NOTIFY_URL); if (!r.ok) throw new Error('Notifications aren’t set up on the server yet'); vapidKey = (await r.json()).publicKey; } return vapidKey; }
 const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -2156,7 +2159,7 @@ async function renderPush() {
 async function pushOn() {
   if (await Notification.requestPermission() !== 'granted') { toast('Notifications weren’t allowed'); return; }
   const reg = await navigator.serviceWorker.ready;
-  const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC) });
+  const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(await vapidPublic()) });
   const j = sub.toJSON();
   const { error } = await sb.from('push_subscriptions').upsert({ user_id: me.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, ua: navigator.userAgent.slice(0, 200) }, { onConflict: 'endpoint' });
   if (error) { await sub.unsubscribe(); throw error; }

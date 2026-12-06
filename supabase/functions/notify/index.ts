@@ -3,15 +3,31 @@
 // or when photos are added. This works out who's on the trip and sends each of their
 // phones a notification, skipping whoever made the change.
 //
-// Secrets (Edge Functions → Secrets): VAPID_PUBLIC, VAPID_PRIVATE, VAPID_SUBJECT, WEBHOOK_SECRET.
+// No secrets to paste anywhere: the keys live in the private push_config table.
+//  - webhook_secret is made by supabase/19-push.sql; the database trigger sends it, this checks it.
+//  - the notification (VAPID) key pair is made here the first time the function runs.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase automatically.
-// Deploy with "Verify JWT" turned off: the trigger proves itself with WEBHOOK_SECRET instead.
+// Deploy with "Verify JWT" turned off: the trigger proves itself with webhook_secret instead,
+// and the app fetches the public key with a plain GET.
 import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
-webpush.setVapidDetails(env("VAPID_SUBJECT") || "mailto:waypoint@example.com", env("VAPID_PUBLIC"), env("VAPID_PRIVATE"));
 const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
+
+let cfg: Record<string, string> | null = null;
+async function config() {
+  if (cfg) return cfg;
+  const read = async () => Object.fromEntries(((await db.from("push_config").select("key,value")).data || []).map((r: Row) => [r.key, r.value]));
+  let c = await read();
+  if (!c.vapid_public || !c.vapid_private) {
+    const k = webpush.generateVAPIDKeys();
+    await db.from("push_config").upsert([{ key: "vapid_public", value: k.publicKey }, { key: "vapid_private", value: k.privateKey }], { onConflict: "key", ignoreDuplicates: true });
+    c = await read();
+  }
+  webpush.setVapidDetails("https://tripwaypoint.netlify.app", c.vapid_public, c.vapid_private);
+  return cfg = c;
+}
 
 type Row = Record<string, any>;
 const first = (s?: string | null) => String(s || "Someone").split(" ")[0];
@@ -33,6 +49,7 @@ async function tripPeople(tripId: string): Promise<string[]> {
   return [...new Set([trip?.owner, ...(profs || []).map((p: Row) => p.id)].filter(Boolean))];
 }
 async function send(tripId: string, skip: string | null, msg: { title: string; body: string; tag: string; url: string }) {
+  await config();
   const people = (await tripPeople(tripId)).filter((id) => id !== skip);
   if (!people.length) return 0;
   const { data: subs } = await db.from("push_subscriptions").select("id,endpoint,p256dh,auth").in("user_id", people);
@@ -82,9 +99,14 @@ async function handle(ev: { table: string; type: string; record: Row; old_record
   return 0;
 }
 
+const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type", "content-type": "application/json" };
 Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  // the app asks for the public key so phones can subscribe (it's public by design)
+  if (req.method === "GET") return new Response(JSON.stringify({ publicKey: (await config()).vapid_public }), { headers: { ...cors, "cache-control": "public, max-age=3600" } });
   if (req.method !== "POST") return new Response("ok");
-  if (!env("WEBHOOK_SECRET") || req.headers.get("x-waypoint-secret") !== env("WEBHOOK_SECRET")) return new Response("forbidden", { status: 403 });
+  const c = await config();
+  if (!c.webhook_secret || req.headers.get("x-waypoint-secret") !== c.webhook_secret) return new Response("forbidden", { status: 403 });
   const ev = await req.json().catch(() => null);
   if (!ev?.table) return new Response("bad request", { status: 400 });
   // answer the database straight away; the sending carries on in the background
