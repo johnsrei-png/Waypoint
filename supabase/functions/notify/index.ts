@@ -1,0 +1,95 @@
+// Waypoint push notifications (Supabase Edge Function "notify").
+// Database triggers (supabase/19-push.sql) POST here when a vote is started or closed,
+// or when photos are added. This works out who's on the trip and sends each of their
+// phones a notification, skipping whoever made the change.
+//
+// Secrets (Edge Functions → Secrets): VAPID_PUBLIC, VAPID_PRIVATE, VAPID_SUBJECT, WEBHOOK_SECRET.
+// SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase automatically.
+// Deploy with "Verify JWT" turned off: the trigger proves itself with WEBHOOK_SECRET instead.
+import webpush from "npm:web-push@3.6.7";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const env = (k: string) => Deno.env.get(k) ?? "";
+webpush.setVapidDetails(env("VAPID_SUBJECT") || "mailto:waypoint@example.com", env("VAPID_PUBLIC"), env("VAPID_PRIVATE"));
+const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
+
+type Row = Record<string, any>;
+const first = (s?: string | null) => String(s || "Someone").split(" ")[0];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function nameOf(id?: string | null) {
+  if (!id) return "Someone";
+  const { data } = await db.from("profiles").select("full_name,email").eq("id", id).maybeSingle();
+  return first(data?.full_name || data?.email?.split("@")[0]);
+}
+// everyone on the trip with an account: the organizer plus passengers who've signed up
+async function tripPeople(tripId: string): Promise<string[]> {
+  const [{ data: trip }, { data: mem }] = await Promise.all([
+    db.from("trips").select("owner").eq("id", tripId).maybeSingle(),
+    db.from("trip_members").select("email").eq("trip_id", tripId),
+  ]);
+  const emails = (mem || []).map((m: Row) => String(m.email).toLowerCase());
+  const { data: profs } = emails.length ? await db.from("profiles").select("id,email").in("email", emails) : { data: [] };
+  return [...new Set([trip?.owner, ...(profs || []).map((p: Row) => p.id)].filter(Boolean))];
+}
+async function send(tripId: string, skip: string | null, msg: { title: string; body: string; tag: string; url: string }) {
+  const people = (await tripPeople(tripId)).filter((id) => id !== skip);
+  if (!people.length) return 0;
+  const { data: subs } = await db.from("push_subscriptions").select("id,endpoint,p256dh,auth").in("user_id", people);
+  let sent = 0;
+  await Promise.all((subs || []).map(async (s: Row) => {
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(msg), { TTL: 60 * 60 * 24, urgency: "normal" });
+      sent++;
+    } catch (e: any) {
+      if (e?.statusCode === 404 || e?.statusCode === 410) await db.from("push_subscriptions").delete().eq("id", s.id);   // phone turned them off
+      else console.error("push failed", e?.statusCode, e?.body || e?.message);
+    }
+  }));
+  return sent;
+}
+
+async function handle(ev: { table: string; type: string; record: Row; old_record?: Row }) {
+  const r = ev.record || {}, url = (open: string) => `/?trip=${r.trip_id}&open=${open}`;
+  if (ev.table === "trip_polls" && ev.type === "INSERT") {
+    // give the starter a moment to save the options before people tap through
+    await sleep(3000);
+    const who = await nameOf(r.created_by);
+    return send(r.trip_id, r.created_by, { title: `🗳️ ${who} started a vote`, body: `${r.question}\nTap to cast your vote.`, tag: `poll-${r.id}`, url: url("votes") });
+  }
+  if (ev.table === "trip_polls" && ev.type === "UPDATE" && r.closed && !ev.old_record?.closed) {
+    const [{ data: opts }, { data: votes }] = await Promise.all([
+      db.from("trip_poll_options").select("id,label").eq("poll_id", r.id),
+      db.from("trip_poll_votes").select("option_id").eq("poll_id", r.id),
+    ]);
+    const n = (o: Row) => (votes || []).filter((v: Row) => v.option_id === o.id).length;
+    const top = Math.max(0, ...(opts || []).map(n)), win = top ? (opts || []).filter((o: Row) => n(o) === top) : [];
+    const body = win.length === 1 ? `The winner is ${win[0].label} (${top} vote${top === 1 ? "" : "s"}).` : win.length ? `It's a tie: ${win.map((o: Row) => o.label).join(" and ")}.` : "It closed with no votes.";
+    return send(r.trip_id, r.closed_by || null, { title: `✅ Vote closed: ${r.question}`, body, tag: `poll-${r.id}`, url: url("votes") });
+  }
+  if (ev.table === "trip_photos" && ev.type === "INSERT") {
+    // photos come in batches: wait, then let only the newest photo of the batch send one notification
+    await sleep(25000);
+    const since = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    const { data: batch } = await db.from("trip_photos").select("id,created_at").eq("trip_id", r.trip_id).eq("user_id", r.user_id).gte("created_at", since).order("created_at", { ascending: false });
+    if (!batch?.length || batch[0].id !== r.id) return 0;
+    const { data: lastSent } = await db.from("push_log").select("sent_at").eq("key", `photos-${r.trip_id}-${r.user_id}`).maybeSingle();
+    const fresh = batch.filter((p: Row) => !lastSent || p.created_at > lastSent.sent_at).length || 1;
+    await db.from("push_log").upsert({ key: `photos-${r.trip_id}-${r.user_id}`, sent_at: new Date().toISOString() });
+    const who = await nameOf(r.user_id);
+    return send(r.trip_id, r.user_id, { title: `📸 ${who} added ${fresh === 1 ? "a photo" : fresh + " photos"}`, body: "Tap to see them in the trip album.", tag: `photos-${r.trip_id}`, url: url("album") });
+  }
+  return 0;
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") return new Response("ok");
+  if (!env("WEBHOOK_SECRET") || req.headers.get("x-waypoint-secret") !== env("WEBHOOK_SECRET")) return new Response("forbidden", { status: 403 });
+  const ev = await req.json().catch(() => null);
+  if (!ev?.table) return new Response("bad request", { status: 400 });
+  // answer the database straight away; the sending carries on in the background
+  const work = handle(ev).then((n) => console.log(ev.table, ev.type, "sent", n)).catch((e) => console.error(e));
+  // @ts-ignore EdgeRuntime is provided by Supabase
+  if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(work); else await work;
+  return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
+});

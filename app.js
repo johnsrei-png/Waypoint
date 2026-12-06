@@ -255,8 +255,13 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 
 // ── State ──────────────────────────────────────────────────────────
 let me = null, trips = [], items = [], members = [], profiles = [], bookings = [], loaded = false;
+let openArchived = false;
 let curId = null, view = null, editing = null, undoFn = null, channel = null;
 try { curId = localStorage.getItem('wp.trip'); } catch (e) {}
+// a tapped notification opens the app at /?trip=<id>&open=votes|album
+let deepOpen = null;
+{ const q = new URLSearchParams(location.search); if (q.get('trip')) { curId = q.get('trip'); openArchived = true; deepOpen = q.get('open'); history.replaceState(null, '', location.pathname); } }
+function runDeepOpen() { if (!deepOpen || !cur()) return; const o = deepOpen; deepOpen = null; if (o === 'votes') openPolls(); else if (o === 'album') openAlbum(); }
 
 const tripRow = r => ({ id:r.id, owner:r.owner, name:r.name, place:r.place||'', start:r.start_date, end:r.end_date, cur:r.cur||'', titles:r.day_titles||{}, styles:r.type_styles||{}, lodging:Array.isArray(r.lodging) ? r.lodging : null, archived:r.archived_at || null, pass:r.pass_name || '', cover:r.cover_path || '' });
 // what still needs sorting at the door: pay there, show the sightseeing pass, or already paid
@@ -330,7 +335,7 @@ function applyRaw(announce) {
   bookings = raw.bookings.map(bookRow); album = raw.trip_photos; albumLoaded = true; lists = raw.trip_lists || []; listChecks = raw.trip_list_checks || []; polls = raw.trip_polls || []; pollOpts = raw.trip_poll_options || []; votes = raw.trip_poll_votes || [];
   for (const r of raw.album_seen) if (String(r.seen_at) > (albumSeen[r.trip_id] || '')) albumSeen[r.trip_id] = r.seen_at;
   if (announce && !firstLoad) announcePhotos(album.filter(p => !before.has(p.id) && p.user_id !== me.id));
-  loaded = true; render(); netBar();
+  loaded = true; render(); netBar(); runDeepOpen();
   if ($('#paxScrim').classList.contains('open') && editing?.id && !$('#shareBox').contains(document.activeElement) && !$('#inviteBox')) renderShare(trips.find(x => x.id === editing.id));
 }
 let reloadT; const reload = () => { clearTimeout(reloadT); reloadT = setTimeout(load, 250); };
@@ -428,14 +433,14 @@ async function handleSession(session) {
     else { setAcct(); showProfileSetup(); return; }
   } else me.name = prof.full_name;
   setAcct();
-  await load(); subscribe();
+  await load(); subscribe(); pushRefresh();
 }
 // Don't await Supabase calls inside this callback (supabase-js guidance) — defer them.
 sb.auth.onAuthStateChange((_event, session) => setTimeout(() => handleSession(session), 0));
 
 // ── Account sheet ──────────────────────────────────────────────────
 $('#acct').onclick = () => {
-  showAcctAvatar();
+  showAcctAvatar(); renderPush();
   const f = $('#acctForm'), [first, ...rest] = (me?.name || '').split(' ');
   f.first.value = first || ''; f.last.value = rest.join(' '); f.password.value = '';
   $('#acctEmail').textContent = me?.email || '';
@@ -451,7 +456,7 @@ $('#acctForm').onsubmit = async e => {
   if (f.password.value) { const r = await sb.auth.updateUser({ password: f.password.value }); if (r.error) return toast('Password not changed: ' + r.error.message); }
   me.name = full_name; setAcct(); toast(f.password.value ? 'Name and password saved' : 'Saved'); reload();
 };
-$('#signOut').onclick = async () => { closeSheets(); await sb.auth.signOut(); };
+$('#signOut').onclick = async () => { closeSheets(); await pushOff(true).catch(() => {}); await sb.auth.signOut(); };
 
 // ── Render ─────────────────────────────────────────────────────────
 function render() {
@@ -1587,7 +1592,7 @@ $('#albumSlides').onclick = () => { if (!lightList.length) return; openLight(0);
 
 
 // ── Archive & My travels (globe) ───────────────────────────────────
-let openArchived = false;
+
 async function setArchived(t, on) {
   const { error } = await sb.from('trips').update({ archived_at: on ? new Date().toISOString() : null }).eq('id', t.id);
   if (error) return fail(error);
@@ -2123,6 +2128,49 @@ $('#avRm').onclick = async () => {
 };
 const profById = id => profiles.find(p => p.id === id);
 const profByEmail = e => profiles.find(p => (p.email || '').toLowerCase() === e);
+// ── Phone notifications (web push) ─────────────────────────────────
+const VAPID_PUBLIC = 'BBMsaXJIB56XcsxrnNxCpIKub22QY3ON4mxX4yJT49nPwgxdtg7HcLq3j90_uKq-R6KzdSRvp4YHcnI3wCMy1Os';
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const b64ToBytes = s => { const b = atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+async function pushSub() { if (!pushSupported()) return null; const reg = await navigator.serviceWorker.getRegistration(); return reg ? reg.pushManager.getSubscription() : null; }
+async function renderPush() {
+  const box = $('#pushBox'); if (!box) return;
+  let html;
+  if (!pushSupported()) html = isIOS && !isStandalone()
+      ? `<p><b>Notifications on this iPhone</b></p><p class="tag">Add Waypoint to your Home Screen first: tap <b>Share</b> → <b>Add to Home Screen</b>, open Waypoint from that icon, then come back here.</p>`
+      : `<p><b>Notifications</b></p><p class="tag">This browser can’t show notifications. Try Chrome on Android, or the Home Screen app on iPhone.</p>`;
+  else {
+    const sub = await pushSub(), perm = Notification.permission;
+    html = perm === 'denied'
+      ? `<p><b>Notifications are blocked</b></p><p class="tag">Turn them on for Waypoint in your phone’s settings (${isIOS ? 'Settings → Notifications → Waypoint' : 'site settings → Notifications'}), then reopen the app.</p>`
+      : `<div class="pushrow"><div><p><b>Notifications on this ${/Android|iPhone|iPad/.test(navigator.userAgent) ? 'phone' : 'device'}</b></p><p class="tag">New votes, vote results and new trip photos.</p></div>
+         <button type="button" class="switch${sub ? ' on' : ''}" id="pushToggle" role="switch" aria-checked="${!!sub}" aria-label="Notifications"><i></i></button></div>
+         ${sub ? '<button type="button" class="link" id="pushTest">Send me a test</button>' : ''}`;
+  }
+  box.innerHTML = html;
+  const tg = $('#pushToggle'); if (tg) tg.onclick = async () => { tg.disabled = true; try { (await pushSub()) ? await pushOff() : await pushOn(); } catch (e) { fail(e); } tg.disabled = false; renderPush(); };
+  const ts = $('#pushTest'); if (ts) ts.onclick = async () => { const reg = await navigator.serviceWorker.getRegistration(); reg?.showNotification('🗳️ Waypoint notifications are on', { body: 'You’ll hear about new votes, results and photos.', icon: 'icon-192.png', badge: 'icon-192.png', tag: 'test' }); };
+}
+async function pushOn() {
+  if (await Notification.requestPermission() !== 'granted') { toast('Notifications weren’t allowed'); return; }
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC) });
+  const j = sub.toJSON();
+  const { error } = await sb.from('push_subscriptions').upsert({ user_id: me.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, ua: navigator.userAgent.slice(0, 200) }, { onConflict: 'endpoint' });
+  if (error) { await sub.unsubscribe(); throw error; }
+  toast('Notifications are on for this device');
+}
+async function pushOff(quiet) {
+  const sub = await pushSub(); if (!sub) return;
+  await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+  await sub.unsubscribe(); if (!quiet) toast('Notifications are off for this device');
+}
+// keep the saved subscription in step if the phone renewed it
+async function pushRefresh() { try { const sub = await pushSub(); if (!sub || !me) return; const j = sub.toJSON();
+  await sb.from('push_subscriptions').upsert({ user_id: me.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, ua: navigator.userAgent.slice(0, 200) }, { onConflict: 'endpoint' }); } catch (e) {} }
+
 // ── Group votes ─────────────────────────────────────────────────────
 let polls = [], pollOpts = [], votes = [], pollsReady = false, pollDraft = null, pollAdd = {};
 const uuid = () => crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const v = Math.random() * 16 | 0; return (c === 'x' ? v : (v & 3 | 8)).toString(16); });
@@ -2225,7 +2273,7 @@ function renderPolls() {
     pollOpts = pollOpts.filter(x => x !== o); renderPolls();
     const { error } = await sb.from('trip_poll_options').delete().eq('id', o.id); if (error) { fail(error); reload(); } else toast(`Removed “${o.label}”`); });
   B.querySelectorAll('[data-closepoll]').forEach(b => b.onclick = async () => { const p = polls.find(x => x.id === b.dataset.closepoll); p.closed = !p.closed; render();
-    const { error } = await sb.from('trip_polls').update({ closed: p.closed }).eq('id', p.id); if (error) { p.closed = !p.closed; render(); return fail(error); }
+    const { error } = await sb.from('trip_polls').update(p.closed ? { closed: true, closed_by: me.id } : { closed: false }).eq('id', p.id); if (error) { p.closed = !p.closed; render(); return fail(error); }
     toast(p.closed ? 'Vote closed' : 'Vote reopened'); });
   B.querySelectorAll('[data-delpoll]').forEach(b => b.onclick = async () => { const p = polls.find(x => x.id === b.dataset.delpoll);
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to delete'; setTimeout(() => { if (b.isConnected) { b.dataset.sure = ''; b.textContent = 'Delete'; } }, 3500); return; }
