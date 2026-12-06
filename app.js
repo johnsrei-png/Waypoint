@@ -2175,7 +2175,9 @@ async function pushRefresh() { try { const sub = await pushSub(); if (!sub || !m
   await sb.from('push_subscriptions').upsert({ user_id: me.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, ua: navigator.userAgent.slice(0, 200) }, { onConflict: 'endpoint' }); } catch (e) {} }
 
 // ── Group votes ─────────────────────────────────────────────────────
-let polls = [], pollOpts = [], votes = [], pollsReady = false, pollDraft = null, pollAdd = {};
+let polls = [], pollOpts = [], votes = [], pollsReady = false, pollDraft = null, pollAdd = {}, optEdit = null;
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+const cleanLink = v => { v = v.trim(); if (!v) return ''; if (!/^https?:\/\//i.test(v)) v = 'https://' + v; return hostOf(v) ? v : ''; };
 const uuid = () => crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const v = Math.random() * 16 | 0; return (c === 'x' ? v : (v & 3 | 8)).toString(16); });
 // people on the trip who have an account (they're the ones who can vote)
 function voters(t) {
@@ -2207,13 +2209,14 @@ function renderPolls() {
         <button class="pvote" data-vote="${esc(o.id)}" data-poll="${esc(p.id)}" ${p.closed ? 'disabled' : ''} aria-pressed="${on}" aria-label="${esc(o.label)}: ${n} vote${n == 1 ? '' : 's'}${on ? ', your pick' : ''}">
           <i class="pfill" style="width:${pct}%"></i>
           <span class="pchk ${p.multi ? 'sq' : ''}" aria-hidden="true">${on ? '<svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ''}</span>
-          <span class="ptx"><b>${p.closed && lead ? '<span class="crown" aria-hidden="true">★</span>' : ''}${esc(o.label)}</b>${o.note ? `<em>${esc(o.note)}</em>` : ''}</span>
+          ${photoUrl(o.photo_path) ? `<img class="pimg" src="${esc(photoUrl(o.photo_path))}" alt="" loading="lazy">` : ''}
+          <span class="ptx"><b>${p.closed && lead ? '<span class="crown" aria-hidden="true">★</span>' : ''}${esc(o.label)}</b>${o.note ? `<em>${esc(o.note)}</em>` : ''}${o.link && hostOf(o.link) ? `<small class="phost">${esc(hostOf(o.link))}</small>` : ''}</span>
           <span class="pwho">${ppl.map(x => `<span title="${esc(x.name)}">${avatar(x.name, x.key, ' sm')}</span>`).join('')}</span>
           <span class="pnum">${n}</span>
         </button>
-        ${o.link ? `<a class="plink" href="${esc(o.link)}" target="_blank" rel="noopener" aria-label="More about ${esc(o.label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : ''}
-        ${!p.closed && (o.added_by === me.id || canManage) && !n ? `<button class="pdel" data-delopt="${esc(o.id)}" aria-label="Remove ${esc(o.label)}">×</button>` : ''}
-      </div>`; }).join('');
+        ${o.link && hostOf(o.link) ? `<a class="plink" href="${esc(o.link)}" target="_blank" rel="noopener" title="Open ${esc(hostOf(o.link))}" aria-label="More about ${esc(o.label)} (opens ${esc(hostOf(o.link))})"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : ''}
+        ${!p.closed ? `<button class="pdel pedit${optEdit === o.id ? ' on' : ''}" data-editopt="${esc(o.id)}" aria-label="Add a picture, link or description to ${esc(o.label)}" aria-expanded="${optEdit === o.id}" title="Picture, link & description"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg></button>` : ''}
+      </div>${optEdit === o.id && !p.closed ? optEditor(o, (o.added_by === me.id || canManage) && !n) : ''}`; }).join('');
     const status = p.closed ? (leaders.length === 1 ? `Decided: <b>${esc(leaders[0].label)}</b>` : leaders.length ? `Tie between ${leaders.map(o => `<b>${esc(o.label)}</b>`).join(' and ')}` : 'Closed with no votes')
       : waiting.length ? `Waiting on ${waiting.map(v => esc(v.id === me.id ? 'you' : firstName(v.name))).join(', ')}` : 'Everyone has voted';
     return `<article class="poll${p.closed ? ' closed' : ''}">
@@ -2272,9 +2275,21 @@ function renderPolls() {
       const row = { id: uuid(), poll_id: pid, trip_id: t.id, label, added_by: me.id };
       pollOpts.push({ ...row, created_at: new Date().toISOString() }); delete pollAdd[pid]; renderPolls();
       const { error } = await sb.from('trip_poll_options').insert(row); if (error) { fail(error); reload(); } }; });
+  B.querySelectorAll('[data-editopt]').forEach(b => b.onclick = () => { optEdit = optEdit === b.dataset.editopt ? null : b.dataset.editopt; renderPolls(); B.querySelector(`[data-optform="${optEdit}"] [name=link]`)?.focus(); });
+  B.querySelectorAll('[data-optcancel]').forEach(b => b.onclick = () => { optEdit = null; renderPolls(); });
+  B.querySelectorAll('[data-optpic]').forEach(i => i.onchange = () => { const o = pollOpts.find(x => x.id === i.dataset.optpic), f = i.files[0]; i.value = ''; if (o && f) setOptPhoto(o, f); });
+  B.querySelectorAll('[data-optnopic]').forEach(b => b.onclick = async () => { const o = pollOpts.find(x => x.id === b.dataset.optnopic); const old = o.photo_path;
+    const { error } = await sb.from('trip_poll_options').update({ photo_path: null }).eq('id', o.id); if (error) return fail(error);
+    sb.storage.from('photos').remove([old]); o.photo_path = null; renderPolls(); });
+  B.querySelectorAll('[data-optform]').forEach(f => f.onsubmit = async e => { e.preventDefault(); const o = pollOpts.find(x => x.id === f.dataset.optform);
+    const link = cleanLink(f.link.value), note = f.note.value.trim();
+    if (f.link.value.trim() && !link) return toast('That link doesn’t look like a web address');
+    const was = { link: o.link, note: o.note }; o.link = link || null; o.note = note || null; optEdit = null; renderPolls();
+    const { error } = await sb.from('trip_poll_options').update({ link: o.link, note: o.note }).eq('id', o.id);
+    if (error) { Object.assign(o, was); renderPolls(); return fail(error); } toast(`Saved “${o.label}”`); });
   B.querySelectorAll('[data-delopt]').forEach(b => b.onclick = async () => { const o = pollOpts.find(x => x.id === b.dataset.delopt); if (!o) return;
-    pollOpts = pollOpts.filter(x => x !== o); renderPolls();
-    const { error } = await sb.from('trip_poll_options').delete().eq('id', o.id); if (error) { fail(error); reload(); } else toast(`Removed “${o.label}”`); });
+    pollOpts = pollOpts.filter(x => x !== o); optEdit = null; renderPolls();
+    const { error } = await sb.from('trip_poll_options').delete().eq('id', o.id); if (error) { fail(error); reload(); } else { if (o.photo_path) sb.storage.from('photos').remove([o.photo_path]); toast(`Removed “${o.label}”`); } });
   B.querySelectorAll('[data-closepoll]').forEach(b => b.onclick = async () => { const p = polls.find(x => x.id === b.dataset.closepoll); p.closed = !p.closed; render();
     const { error } = await sb.from('trip_polls').update(p.closed ? { closed: true, closed_by: me.id } : { closed: false }).eq('id', p.id); if (error) { p.closed = !p.closed; render(); return fail(error); }
     toast(p.closed ? 'Vote closed' : 'Vote reopened'); });
@@ -2283,8 +2298,32 @@ function renderPolls() {
     const { error } = await sb.from('trip_polls').delete().eq('id', p.id); if (error) return fail(error);
     polls = polls.filter(x => x !== p); render(); toast('Vote deleted'); });
   B.querySelectorAll('[data-toidea]').forEach(b => b.onclick = async () => { const o = pollOpts.find(x => x.id === b.dataset.toidea);
-    const { error } = await sb.from('items').insert(itemToRow({ trip: t.id, type: 'activity', title: o.label, notes: o.note || '', link: o.link || '', pos: Date.now() / 1e3 }));
+    let photo = '';    // give the plan its own copy of the picture, so removing one never breaks the other
+    if (o.photo_path) { const np = `${t.id}/plan-${Date.now().toString(36)}.jpg`; const cp = await sb.storage.from('photos').copy(o.photo_path, np); if (!cp.error) photo = np; }
+    const { error } = await sb.from('items').insert(itemToRow({ trip: t.id, type: 'activity', title: o.label, notes: o.note || '', link: o.link || '', photo, pos: Date.now() / 1e3 }));
     if (error) return fail(error); toast(`Added “${o.label}” to Ideas. Give it a day when you’re ready.`); reload(); });
+}
+// the little panel under an option: picture, link and a short description
+function optEditor(o, canRemove) {
+  const u = photoUrl(o.photo_path);
+  return `<form class="poedit" data-optform="${esc(o.id)}">
+    <div class="poph">${u ? `<img src="${esc(u)}" alt="">` : '<span aria-hidden="true">🖼️</span>'}<div>
+      <label class="ghost btnlink sm">${u ? 'Change picture' : 'Add a picture'}<input type="file" accept="image/*" data-optpic="${esc(o.id)}" hidden></label>
+      ${u ? `<button type="button" class="link" data-optnopic="${esc(o.id)}">Remove</button>` : ''}</div></div>
+    <label><span>Link <span class="opt">(website, tickets, a guide…)</span></span><input name="link" inputmode="url" placeholder="e.g. visitbath.co.uk" value="${esc(o.link || '')}" autocomplete="off"></label>
+    <label><span>Description <span class="opt">(optional)</span></span><input name="note" maxlength="140" placeholder="e.g. Roman Baths + Christmas market, 1h 30 by train" value="${esc(o.note || '')}" autocomplete="off"></label>
+    <div class="poacts"><button class="primary sm">Save</button><button type="button" class="ghost sm" data-optcancel>Cancel</button>${canRemove ? `<button type="button" class="ghost sm danger" data-delopt="${esc(o.id)}">Remove option</button>` : ''}</div>
+  </form>`;
+}
+async function setOptPhoto(o, file) {
+  const t = cur(); toast('Uploading picture…');
+  try {
+    const blob = await shrinkImage(file, 1200), path = `${o.trip_id || t.id}/vote-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.jpg`;
+    const up = await sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' }); if (up.error) throw up.error;
+    const old = o.photo_path; const { error } = await sb.from('trip_poll_options').update({ photo_path: path }).eq('id', o.id); if (error) throw error;
+    if (old) sb.storage.from('photos').remove([old]);
+    o.photo_path = path; renderPolls(); toast('Picture added');
+  } catch (e) { fail(e); }
 }
 async function castVote(p, optId) {
   if (!p || p.closed) return;
