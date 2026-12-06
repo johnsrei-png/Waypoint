@@ -63,3 +63,9 @@ create trigger waypoint_notify_photo after insert on public.trip_photos
   for each row execute function public.waypoint_notify();
 
 notify pgrst, 'reload schema';
+
+-- this project doesn't give the admin (service_role) role table access by default, so grant
+-- just what the notify function needs
+grant select on public.trips, public.trip_members, public.profiles, public.trip_photos,
+                public.trip_polls, public.trip_poll_options, public.trip_poll_votes to service_role;
+grant select, insert, update, delete on public.push_config, public.push_log, public.push_subscriptions to service_role;

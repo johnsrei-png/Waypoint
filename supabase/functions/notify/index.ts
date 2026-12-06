@@ -13,16 +13,24 @@ import webpush from "npm:web-push@3.6.7";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
-const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
+// Supabase provides an admin key automatically: the older service-role key, or the newer secret keys
+const adminKey = env("SUPABASE_SERVICE_ROLE_KEY") || (() => { try { return Object.values(JSON.parse(env("SUPABASE_SECRET_KEYS") || "{}"))[0] as string; } catch { return ""; } })();
+const adminKeyKind = env("SUPABASE_SERVICE_ROLE_KEY") ? "service role key" : adminKey ? "secret key" : "no admin key found";
+const db = createClient(env("SUPABASE_URL"), adminKey, { auth: { persistSession: false } });
 
 let cfg: Record<string, string> | null = null;
 async function config() {
   if (cfg) return cfg;
-  const read = async () => Object.fromEntries(((await db.from("push_config").select("key,value")).data || []).map((r: Row) => [r.key, r.value]));
+  const read = async () => {
+    const { data, error } = await db.from("push_config").select("key,value");
+    if (error) throw new Error(`can't read push_config (${adminKeyKind}): ${error.message}`);
+    return Object.fromEntries((data || []).map((r: Row) => [r.key, r.value]));
+  };
   let c = await read();
   if (!c.vapid_public || !c.vapid_private) {
     const k = webpush.generateVAPIDKeys();
-    await db.from("push_config").upsert([{ key: "vapid_public", value: k.publicKey }, { key: "vapid_private", value: k.privateKey }], { onConflict: "key", ignoreDuplicates: true });
+    const { error } = await db.from("push_config").upsert([{ key: "vapid_public", value: k.publicKey }, { key: "vapid_private", value: k.privateKey }], { onConflict: "key", ignoreDuplicates: true });
+    if (error) throw new Error(`can't save keys (${adminKeyKind}): ${error.message}`);
     c = await read();
   }
   webpush.setVapidDetails("https://tripwaypoint.netlify.app", c.vapid_public, c.vapid_private);
