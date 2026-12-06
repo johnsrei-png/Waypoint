@@ -953,3 +953,8 @@ body.ovopen{overflow:hidden}
 .btnlink.sm{min-height:38px;padding:0 14px;font-size:14px;display:inline-flex;align-items:center;cursor:pointer}
 @media(max-width:560px){.pimg{width:52px;height:52px}}
 @media(max-width:560px){.plink,.pdel{width:36px;border-radius:10px}.popt{gap:5px}.pwho>span:nth-child(n+3){display:none}}
+.pnrow{align-items:center}
+.pnthumb{width:46px;height:46px;border-radius:10px;object-fit:cover;flex:none}
+.pedit.has{color:var(--red);border-color:color-mix(in srgb,var(--red) 40%,var(--line))}
+.pnedit{margin:0 0 4px}
+.pnrow .pdel{width:46px;height:46px;flex:none}.pnrow .pedit svg{width:18px;height:18px}

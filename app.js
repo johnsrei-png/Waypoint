@@ -2176,6 +2176,7 @@ async function pushRefresh() { try { const sub = await pushSub(); if (!sub || !m
 
 // ── Group votes ─────────────────────────────────────────────────────
 let polls = [], pollOpts = [], votes = [], pollsReady = false, pollDraft = null, pollAdd = {}, optEdit = null;
+const newOpt = (label = '') => ({ label, link: '', note: '', photo: '' });
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
 const cleanLink = v => { v = v.trim(); if (!v) return ''; if (!/^https?:\/\//i.test(v)) v = 'https://' + v; return hostOf(v) ? v : ''; };
 const uuid = () => crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const v = Math.random() * 16 | 0; return (c === 'x' ? v : (v & 3 | 8)).toString(16); });
@@ -2234,37 +2235,53 @@ function renderPolls() {
     .filter(looksLikeChoices).slice(0, 3);
   const form = d ? `<form class="poll pnew" id="pollNew"><h3>Start a vote</h3>
       <label>Question<input name="q" maxlength="120" required placeholder="e.g. Where should we go for our day trip?" value="${esc(d.q)}"></label>
-      <div class="pnopts">${d.opts.map((o, k) => `<div class="pnrow"><input data-o="${k}" maxlength="80" placeholder="Option ${k + 1}${k === 0 ? ' (e.g. Bath)' : k === 1 ? ' (e.g. Oxford)' : ''}" value="${esc(o)}" aria-label="Option ${k + 1}">${d.opts.length > 2 ? `<button type="button" class="pdel" data-rmo="${k}" aria-label="Remove option ${k + 1}">×</button>` : ''}</div>`).join('')}</div>
+      <div class="pnopts">${d.opts.map((o, k) => { const u = photoUrl(o.photo), has = u || o.link || o.note;
+        return `<div class="pnrow">${u ? `<img class="pnthumb" src="${esc(u)}" alt="">` : ''}<input data-o="${k}" maxlength="80" placeholder="Option ${k + 1}${k === 0 ? ' (e.g. Bath)' : k === 1 ? ' (e.g. Oxford)' : ''}" value="${esc(o.label)}" aria-label="Option ${k + 1}">
+          <button type="button" class="pdel pedit${d.open === k ? ' on' : has ? ' has' : ''}" data-pe="${k}" aria-expanded="${d.open === k}" aria-label="Picture, link and description for option ${k + 1}" title="Picture, link & description"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg></button>
+          ${d.opts.length > 2 ? `<button type="button" class="pdel" data-rmo="${k}" aria-label="Remove option ${k + 1}">×</button>` : ''}</div>
+          ${d.open === k ? `<div class="poedit pnedit"><div class="poph">${u ? `<img src="${esc(u)}" alt="">` : '<span aria-hidden="true">🖼️</span>'}<div>
+              <label class="ghost btnlink sm">${u ? 'Change picture' : 'Add a picture'}<input type="file" accept="image/*" data-pnpic="${k}" hidden></label>${u ? `<button type="button" class="link" data-pnnopic="${k}">Remove</button>` : ''}</div></div>
+            <label><span>Link <span class="opt">(website, tickets, a guide…)</span></span><input data-ol="${k}" inputmode="url" placeholder="e.g. visitbath.co.uk" value="${esc(o.link)}" autocomplete="off"></label>
+            <label><span>Description <span class="opt">(optional)</span></span><input data-on="${k}" maxlength="140" placeholder="e.g. Roman Baths + Christmas market, 1h 30 by train" value="${esc(o.note)}" autocomplete="off"></label>
+            <div class="poacts"><button type="button" class="ghost sm" data-pe="${k}">Done</button></div></div>` : ''}`; }).join('')}</div>
       <button type="button" class="link" id="pnMore">+ Another option</button>
       <label class="chk"><input type="checkbox" name="multi" ${d.multi ? 'checked' : ''}> Let people pick more than one</label>
       <div class="pnacts"><button class="primary">Start vote</button><button type="button" class="ghost" id="pnCancel">Cancel</button></div></form>`
     : `<button class="pstart" id="pollStart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>Start a vote</button>${seeds.length ? `<p class="pseeds">Or start from an idea: ${seeds.map(i => `<button class="pc" data-seed="${esc(i.id)}">${esc(i.title)}</button>`).join('')}</p>` : ''}`;
   B.innerHTML = form + (ps.length ? ps.map(card).join('') : (d ? '' : '<p class="pempty">Can’t agree on something? Start a vote. Everyone on the trip can add options and pick their favourite, and you’ll see who chose what.</p>'));
   // ── wiring ──
-  $('#pollStart') && ($('#pollStart').onclick = () => { pollDraft = { q: '', opts: ['', ''], multi: false }; renderPolls(); $('#pollNew [name=q]').focus(); });
+  $('#pollStart') && ($('#pollStart').onclick = () => { pollDraft = { q: '', opts: [newOpt(), newOpt()], multi: false }; renderPolls(); $('#pollNew [name=q]').focus(); });
   const F = $('#pollNew');
   if (F) {
-    const keep = () => { d.q = F.q.value; d.multi = F.multi.checked; F.querySelectorAll('[data-o]').forEach(i => d.opts[+i.dataset.o] = i.value); };
-    $('#pnMore').onclick = () => { keep(); d.opts.push(''); renderPolls(); F.ownerDocument.querySelector(`#pollNew [data-o="${d.opts.length - 1}"]`).focus(); };
-    F.querySelectorAll('[data-rmo]').forEach(b => b.onclick = () => { keep(); d.opts.splice(+b.dataset.rmo, 1); renderPolls(); });
-    $('#pnCancel').onclick = () => { pollDraft = null; renderPolls(); };
+    const keep = () => { d.q = F.q.value; d.multi = F.multi.checked; F.querySelectorAll('[data-o]').forEach(i => d.opts[+i.dataset.o].label = i.value); F.querySelectorAll('[data-ol]').forEach(i => d.opts[+i.dataset.ol].link = i.value); F.querySelectorAll('[data-on]').forEach(i => d.opts[+i.dataset.on].note = i.value); };
+    $('#pnMore').onclick = () => { keep(); d.opts.push(newOpt()); d.open = null; renderPolls(); F.ownerDocument.querySelector(`#pollNew [data-o="${d.opts.length - 1}"]`).focus(); };
+    F.querySelectorAll('[data-rmo]').forEach(b => b.onclick = () => { keep(); const [gone] = d.opts.splice(+b.dataset.rmo, 1); if (gone.photo) sb.storage.from('photos').remove([gone.photo]); d.open = null; renderPolls(); });
+    F.querySelectorAll('[data-pe]').forEach(b => b.onclick = () => { keep(); const k = +b.dataset.pe; d.open = d.open === k ? null : k; renderPolls(); if (d.open != null) $(`#pollNew [data-ol="${k}"]`)?.focus(); });
+    F.querySelectorAll('[data-pnpic]').forEach(i => i.onchange = async () => { keep(); const k = +i.dataset.pnpic, f = i.files[0]; i.value = ''; if (!f) return;
+      toast('Uploading picture…');
+      try { const blob = await shrinkImage(f, 1200), path = `${t.id}/vote-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.jpg`;
+        const up = await sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' }); if (up.error) throw up.error;
+        if (d.opts[k].photo) sb.storage.from('photos').remove([d.opts[k].photo]); d.opts[k].photo = path; renderPolls(); toast('Picture added'); } catch (e) { fail(e); } });
+    F.querySelectorAll('[data-pnnopic]').forEach(b => b.onclick = () => { keep(); const o = d.opts[+b.dataset.pnnopic]; if (o.photo) sb.storage.from('photos').remove([o.photo]); o.photo = ''; renderPolls(); });
+    $('#pnCancel').onclick = () => { const pics = d.opts.map(o => o.photo).filter(Boolean); if (pics.length) sb.storage.from('photos').remove(pics); pollDraft = null; renderPolls(); };
     F.querySelectorAll('[data-o]').forEach(i => i.onkeydown = e => { if (e.key === 'Enter' && +i.dataset.o === d.opts.length - 1 && i.value.trim()) { e.preventDefault(); $('#pnMore').click(); } });
     F.onsubmit = async e => { e.preventDefault(); keep();
-      const q = d.q.trim(), opts = [...new Set(d.opts.map(o => o.trim()).filter(Boolean))];
+      const q = d.q.trim(), seen = new Set(), opts = d.opts.map(o => ({ ...o, label: o.label.trim() })).filter(o => o.label && !seen.has(o.label.toLowerCase()) && seen.add(o.label.toLowerCase()));
+      const bad = opts.find(o => o.link.trim() && !cleanLink(o.link)); if (bad) return toast(`The link for “${bad.label}” doesn’t look like a web address`);
       if (!q) return toast('Add a question first');
       if (opts.length < 2) return toast('Add at least two options');
       const id = uuid(), now = Date.now();
       let { error } = await sb.from('trip_polls').insert({ id, trip_id: t.id, question: q, multi: d.multi, created_by: me.id });
-      if (!error) ({ error } = await sb.from('trip_poll_options').insert(opts.map((label, k) => ({ id: uuid(), poll_id: id, trip_id: t.id, label, added_by: me.id, created_at: new Date(now + k).toISOString() }))));
+      if (!error) ({ error } = await sb.from('trip_poll_options').insert(opts.map((o, k) => ({ id: uuid(), poll_id: id, trip_id: t.id, label: o.label, link: cleanLink(o.link) || null, note: o.note.trim() || null, photo_path: o.photo || null, added_by: me.id, created_at: new Date(now + k).toISOString() }))));
       if (error) return fail(error);
       pollDraft = null; toast('Vote started. Everyone on the trip can see it now.'); reload();
       polls.push({ id, trip_id: t.id, question: q, multi: d.multi, closed: false, created_by: me.id, created_at: new Date().toISOString() });
-      opts.forEach((label, k) => pollOpts.push({ id: 'tmp' + k, poll_id: id, trip_id: t.id, label, added_by: me.id, created_at: new Date(now + k).toISOString() }));
+      opts.forEach((o, k) => pollOpts.push({ id: 'tmp' + k, poll_id: id, trip_id: t.id, label: o.label, link: cleanLink(o.link) || null, note: o.note.trim() || null, photo_path: o.photo || null, added_by: me.id, created_at: new Date(now + k).toISOString() }));
       render(); };
   }
   B.querySelectorAll('[data-seed]').forEach(b => b.onclick = () => { const i = items.find(x => x.id === b.dataset.seed);
     const opts = [...new Set(i.notes.split('\n').map(x => x.replace(/^[\s•*\-–\d.)]+/, '').trim()).filter(Boolean))].slice(0, 12);
-    pollDraft = { q: /\?$/.test(i.title) ? i.title : `Which should we pick? (${i.title})`, opts, multi: false };
+    pollDraft = { q: /\?$/.test(i.title) ? i.title : `Which should we pick? (${i.title})`, opts: opts.map(label => newOpt(label)), multi: false };
     if (/day trip/i.test(i.title)) pollDraft.q = 'Where should we go for our day trip?';
     renderPolls(); $('#pollNew [name=q]').select(); });
   B.querySelectorAll('[data-vote]').forEach(b => b.onclick = () => castVote(polls.find(p => p.id === b.dataset.poll), b.dataset.vote));
