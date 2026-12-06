@@ -112,7 +112,7 @@ async function sendSteps(table, steps) {
 }
 function queueWrite(table, steps) {
   const ins = steps.find(([m]) => m === 'insert');
-  if (ins && ['items', 'trips', 'bookings', 'trip_lists'].includes(table)) {       // give new rows their id now, so later edits can find them
+  if (ins && ['items', 'trips', 'bookings', 'trip_lists', 'trip_polls', 'trip_poll_options'].includes(table)) {       // give new rows their id now, so later edits can find them
     const rows = Array.isArray(ins[1][0]) ? ins[1][0] : [ins[1][0]];
     for (const r of rows) if (!r.id) r.id = crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const v = Math.random() * 16 | 0; return (c === 'x' ? v : (v & 3 | 8)).toString(16); });
   }
@@ -297,7 +297,7 @@ const fail = err => { console.error(err); toast(isNetErr(err) || !navigator.onLi
 // ── Data ───────────────────────────────────────────────────────────
 async function load() {
   if (forced && useCache()) return;
-  const T = ['trips', 'items', 'trip_members', 'profiles', 'bookings', 'trip_photos', 'album_seen', 'trip_lists', 'trip_list_checks'];
+  const T = ['trips', 'items', 'trip_members', 'profiles', 'bookings', 'trip_photos', 'album_seen', 'trip_lists', 'trip_list_checks', 'trip_polls', 'trip_poll_options', 'trip_poll_votes'];
   const rs = await Promise.all(T.map(t => sb.from(t).select('*')));
   const err = rs.slice(0, 4).find(r => r.error)?.error;
   if (err) {
@@ -307,7 +307,7 @@ async function load() {
     return;
   }
   const fresh = {}; T.forEach((t, k) => { fresh[t] = rs[k].error ? null : rs[k].data; });
-  listsReady = !!fresh.trip_lists && !!fresh.trip_list_checks; bookingsReady = !!fresh.bookings; albumReady = !!fresh.trip_photos; seenDb = !!fresh.album_seen;
+  listsReady = !!fresh.trip_lists && !!fresh.trip_list_checks; bookingsReady = !!fresh.bookings; pollsReady = !!fresh.trip_polls && !!fresh.trip_poll_votes; albumReady = !!fresh.trip_photos; seenDb = !!fresh.album_seen;
   for (const t of T) fresh[t] = fresh[t] || [];
   raw = fresh;
   for (const o of outbox) applyLocal(o.table, o.steps);          // keep changes that haven't synced yet
@@ -320,14 +320,14 @@ async function load() {
 function useCache() {
   const c = readCache(); if (!c?.raw) return false;
   raw = c.raw; savedAt = c.savedAt; offline = true;
-  bookingsReady = true; albumReady = true; listsReady = true;
+  bookingsReady = true; albumReady = true; listsReady = true; pollsReady = !!raw.trip_polls;
   for (const o of outbox) applyLocal(o.table, o.steps);
   applyRaw(false); return true;
 }
 function applyRaw(announce) {
   const before = new Set(album.map(p => p.id)), firstLoad = !albumLoaded;
   trips = raw.trips.map(tripRow); items = raw.items.map(itemRow); members = raw.trip_members; profiles = raw.profiles;
-  bookings = raw.bookings.map(bookRow); album = raw.trip_photos; albumLoaded = true; lists = raw.trip_lists || []; listChecks = raw.trip_list_checks || [];
+  bookings = raw.bookings.map(bookRow); album = raw.trip_photos; albumLoaded = true; lists = raw.trip_lists || []; listChecks = raw.trip_list_checks || []; polls = raw.trip_polls || []; pollOpts = raw.trip_poll_options || []; votes = raw.trip_poll_votes || [];
   for (const r of raw.album_seen) if (String(r.seen_at) > (albumSeen[r.trip_id] || '')) albumSeen[r.trip_id] = r.seen_at;
   if (announce && !firstLoad) announcePhotos(album.filter(p => !before.has(p.id) && p.user_id !== me.id));
   loaded = true; render(); netBar();
@@ -339,7 +339,7 @@ function subscribe() {
   if (forced) return;
   if (channel) sb.removeChannel(channel);
   channel = sb.channel('waypoint-sync');
-  for (const table of ['trips','items','trip_members','profiles','bookings','trip_photos','album_seen','trip_lists','trip_list_checks'])
+  for (const table of ['trips','items','trip_members','profiles','bookings','trip_photos','album_seen','trip_lists','trip_list_checks','trip_polls','trip_poll_options','trip_poll_votes'])
     channel.on('postgres_changes', { event:'*', schema:'public', table }, reload);
   channel.subscribe(status => {
     sync.textContent = status === 'SUBSCRIBED' ? 'Synced across your devices' : status === 'CLOSED' ? '' : 'Reconnecting…';
@@ -491,7 +491,8 @@ function render() {
   const shared = members.filter(m => m.trip_id === t.id).length;
   const role = isOwner(t) ? '' : `<span class="badge">${w ? 'Passenger · can edit' : 'Passenger · view only'}</span>`;
   const stat = (big, small, cls='') => `<div class="stat${cls}"><b>${esc(big)}</b><span>${esc(small)}</span></div>`;
-  const stats = stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat${unreadPhotos(t).length ? ' hasnew' : ''}" id="statAlbum" aria-label="Trip photo album${unreadPhotos(t).length ? ', ' + unreadPhotos(t).length + ' new' : ''}">${unreadPhotos(t).length ? `<i class="newbadge">${unreadPhotos(t).length} new</i>` : ''}<b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + (() => { const pk = lists.filter(x => x.trip_id === t.id && x.list === 'packing' && listFor(x, me.email)), dn = pk.filter(x => isTicked(x, me.email)).length; return `<button class="stat link-stat" id="statLists" aria-label="Packing and to-do lists"><b>${pk.length ? dn + '/' + pk.length : '0'}</b><span>packed <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>`; })() + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
+  const stats = stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat${unreadPhotos(t).length ? ' hasnew' : ''}" id="statAlbum" aria-label="Trip photo album${unreadPhotos(t).length ? ', ' + unreadPhotos(t).length + ' new' : ''}">${unreadPhotos(t).length ? `<i class="newbadge">${unreadPhotos(t).length} new</i>` : ''}<b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + (() => { const pk = lists.filter(x => x.trip_id === t.id && x.list === 'packing' && listFor(x, me.email)), dn = pk.filter(x => isTicked(x, me.email)).length; return `<button class="stat link-stat" id="statLists" aria-label="Packing and to-do lists"><b>${pk.length ? dn + '/' + pk.length : '0'}</b><span>packed <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>`; })() + (() => { const open = polls.filter(p => p.trip_id === t.id && !p.closed), todo = open.filter(p => !votes.some(v => v.poll_id === p.id && v.user_id === me.id)).length;
+    return `<button class="stat link-stat${todo ? ' hasnew' : ''}" id="statVotes" aria-label="Group votes${todo ? `, ${todo} waiting for your vote` : ''}">${todo ? `<i class="newbadge">Vote!</i>` : ''}<b>${open.length}</b><span>${open.length == 1 ? 'vote' : 'votes'} <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>`; })() + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
   const nDay = d => its.filter(i => i.day === d).length;
 
   // ── Day navigation: chips on phones, sidebar on wide screens ──
@@ -546,6 +547,8 @@ function render() {
   const sb2 = $('#statBook'); if (sb2) sb2.onclick = () => openBookings();
   const sa = $('#statAlbum'); if (sa) sa.onclick = openAlbum;
   const sl = $('#statLists'); if (sl) sl.onclick = () => openLists();
+  const sv = $('#statVotes'); if (sv) sv.onclick = () => openPolls();
+  if (!$('#pollsOv').hidden) renderPolls();
   if (!$('#listsOv').hidden) renderLists();
   if (!$('#albumOv').hidden) renderAlbum();
   if (!$('#bookOv').hidden) renderBookings();
@@ -1048,7 +1051,7 @@ function initToday(t) {
   const al = $('#tdAlbum'); if (al) al.onclick = openAlbum;
   const u = $('#wxUnit'); if (u) u.onclick = () => { wxUnit = wxUnit === 'F' ? 'C' : 'F'; try { localStorage.setItem('wp.wxUnit', wxUnit); } catch (e) {} render(); };
 }
-setInterval(() => { if (view === 'today' && me && !document.querySelector('.scrim.open') && $('#listsOv').hidden && $('#bookOv').hidden) render(); }, 60000);
+setInterval(() => { if (view === 'today' && me && !document.querySelector('.scrim.open') && $('#listsOv').hidden && $('#bookOv').hidden && $('#pollsOv').hidden) render(); }, 60000);
 
 // ── Packing & to-do lists (shared; everyone on the trip can tick things off) ──
 let lists = [], listChecks = [], listsReady = false, listTab = 'packing', listWho = 'mine', listFor_ = [], listPriv = false, listEdit = null;
@@ -1065,7 +1068,7 @@ const SUGGEST = {
   todo: [['Before you go', ['Get a UK ETA (electronic travel authorisation) for everyone: gov.uk or the UK ETA app', 'Check passports are valid', 'Tell your bank and card companies you’re traveling', 'Set up an international phone plan or eSIM', 'Download Citymapper or TfL Go, and offline Google Maps for London', 'Add a contactless card to your phone wallet (it works as a Tube ticket)', 'Download all tickets in Waypoint (status button → Download everything now)']],
     ['Christmas logistics', ['Plan how to get to Westminster Abbey on Christmas Day (no Tube or buses)', 'Book a taxi for Christmas Day, or plan a walking route', 'Confirm Christmas Eve and Boxing Day opening hours']]] };
 function openLists(tab) { if (tab) listTab = tab; $('#listsOv').hidden = false; document.body.classList.add('ovopen'); renderLists(); }
-function closeLists() { $('#listsOv').hidden = true; if ($('#plansOv').hidden && $('#bookOv').hidden && $('#albumOv').hidden) document.body.classList.remove('ovopen'); }
+function closeLists() { $('#listsOv').hidden = true; if ($('#plansOv').hidden && $('#bookOv').hidden && $('#albumOv').hidden && $('#pollsOv').hidden) document.body.classList.remove('ovopen'); }
 $('#listsOv').addEventListener('click', e => { if (e.target.id === 'listsOv' || e.target.closest('[data-closels]')) closeLists(); });
 function renderLists() {
   const t = cur(); if (!t) return closeLists();
@@ -1218,7 +1221,7 @@ function openSheet(id) { $(id).classList.add('open'); setTimeout(() => $(id).que
 function closeSheets() { document.querySelectorAll('.scrim').forEach(s => s.classList.remove('open')); }
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = closeSheets);
 document.querySelectorAll('.scrim').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
-document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#lightbox').hidden) closeLight(); else if (!$('#albumOv').hidden) closeAlbum(); else if (!$('#globeOv').hidden) closeGlobe(); else if (!$('#listsOv').hidden) closeLists(); else if (!$('#bookOv').hidden) closeBookings(); else if (!$('#plansOv').hidden) closePlans(); });
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#lightbox').hidden) closeLight(); else if (!$('#albumOv').hidden) closeAlbum(); else if (!$('#globeOv').hidden) closeGlobe(); else if (!$('#pollsOv').hidden) closePolls(); else if (!$('#listsOv').hidden) closeLists(); else if (!$('#bookOv').hidden) closeBookings(); else if (!$('#plansOv').hidden) closePlans(); });
 
 // ── Photos (Supabase Storage bucket "photos": <trip id>/<plan id>-<random>.jpg) ──
 const photoUrl = p => p && /^[0-9a-f-]{36}\/[\w.-]+$/i.test(p) ? sb.storage.from('photos').getPublicUrl(p).data.publicUrl : '';
@@ -2120,6 +2123,130 @@ $('#avRm').onclick = async () => {
 };
 const profById = id => profiles.find(p => p.id === id);
 const profByEmail = e => profiles.find(p => (p.email || '').toLowerCase() === e);
+// ── Group votes ─────────────────────────────────────────────────────
+let polls = [], pollOpts = [], votes = [], pollsReady = false, pollDraft = null, pollAdd = {};
+const uuid = () => crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const v = Math.random() * 16 | 0; return (c === 'x' ? v : (v & 3 | 8)).toString(16); });
+// people on the trip who have an account (they're the ones who can vote)
+function voters(t) {
+  return passengers(t).filter(x => x.joined).map(x => { const id = x.role === 'owner' ? t.owner : profByEmail(x.email)?.id;
+    return id ? { id, name: id === me.id ? (me.name || 'You') : (x.name || x.email.split('@')[0]), key: x.key || x.email } : null; }).filter(Boolean);
+}
+const personById = (t, id) => voters(t).find(v => v.id === id) || { id, name: profById(id)?.full_name || 'Someone', key: profById(id)?.email || id };
+function openPolls() { $('#pollsOv').hidden = false; document.body.classList.add('ovopen'); renderPolls(); }
+function closePolls() { $('#pollsOv').hidden = true; pollDraft = null; if ($('#plansOv').hidden && $('#bookOv').hidden && $('#albumOv').hidden && $('#listsOv').hidden) document.body.classList.remove('ovopen'); }
+$('#pollsOv').addEventListener('click', e => { if (e.target.id === 'pollsOv' || e.target.closest('[data-closepl]')) closePolls(); });
+function renderPolls() {
+  const t = cur(), B = $('#pollsBody'); if (!t) return;
+  if (!pollsReady) { $('#pollsSub').textContent = ''; B.innerHTML = '<p class="status">Votes need a quick database update before they can be used.</p>'; return; }
+  const vs = voters(t), mine = p => votes.filter(v => v.poll_id === p.id && v.user_id === me.id);
+  const ps = polls.filter(p => p.trip_id === t.id).sort((a, b) => (a.closed - b.closed) || String(b.created_at).localeCompare(String(a.created_at)));
+  const open = ps.filter(p => !p.closed), todo = open.filter(p => !mine(p).length).length;
+  $('#pollsSub').textContent = ps.length ? `${open.length} open${todo ? ` · ${todo} waiting for your vote` : ' · you’re all caught up'}` : 'Let everyone weigh in on a decision';
+  const firstName = n => String(n || '').split(' ')[0];
+  const card = p => {
+    const os = pollOpts.filter(o => o.poll_id === p.id).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+    const pv = votes.filter(v => v.poll_id === p.id), who = new Set(pv.map(v => v.user_id)), my = new Set(mine(p).map(v => v.option_id));
+    const count = o => pv.filter(v => v.option_id === o.id).length, top = Math.max(0, ...os.map(count));
+    const leaders = top ? os.filter(o => count(o) === top) : [];
+    const waiting = vs.filter(v => !who.has(v.id));
+    const by = personById(t, p.created_by), canManage = p.created_by === me.id || canEdit(t);
+    const rows = os.map(o => { const n = count(o), pct = who.size ? Math.round(n / who.size * 100) : 0, lead = leaders.includes(o), on = my.has(o.id);
+      const ppl = pv.filter(v => v.option_id === o.id).map(v => personById(t, v.user_id));
+      return `<div class="popt${on ? ' on' : ''}${lead ? ' lead' : ''}${p.closed ? ' done' : ''}">
+        <button class="pvote" data-vote="${esc(o.id)}" data-poll="${esc(p.id)}" ${p.closed ? 'disabled' : ''} aria-pressed="${on}" aria-label="${esc(o.label)}: ${n} vote${n == 1 ? '' : 's'}${on ? ', your pick' : ''}">
+          <i class="pfill" style="width:${pct}%"></i>
+          <span class="pchk ${p.multi ? 'sq' : ''}" aria-hidden="true">${on ? '<svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ''}</span>
+          <span class="ptx"><b>${p.closed && lead ? '<span class="crown" aria-hidden="true">★</span>' : ''}${esc(o.label)}</b>${o.note ? `<em>${esc(o.note)}</em>` : ''}</span>
+          <span class="pwho">${ppl.map(x => `<span title="${esc(x.name)}">${avatar(x.name, x.key, ' sm')}</span>`).join('')}</span>
+          <span class="pnum">${n}</span>
+        </button>
+        ${o.link ? `<a class="plink" href="${esc(o.link)}" target="_blank" rel="noopener" aria-label="More about ${esc(o.label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : ''}
+        ${!p.closed && (o.added_by === me.id || canManage) && !n ? `<button class="pdel" data-delopt="${esc(o.id)}" aria-label="Remove ${esc(o.label)}">×</button>` : ''}
+      </div>`; }).join('');
+    const status = p.closed ? (leaders.length === 1 ? `Decided: <b>${esc(leaders[0].label)}</b>` : leaders.length ? `Tie between ${leaders.map(o => `<b>${esc(o.label)}</b>`).join(' and ')}` : 'Closed with no votes')
+      : waiting.length ? `Waiting on ${waiting.map(v => esc(v.id === me.id ? 'you' : firstName(v.name))).join(', ')}` : 'Everyone has voted';
+    return `<article class="poll${p.closed ? ' closed' : ''}">
+      <header><div><h3>${esc(p.question)}</h3><p>${esc(by.id === me.id ? 'You' : firstName(by.name))} asked · ${p.multi ? 'pick as many as you like' : 'pick one'} · ${who.size} of ${vs.length} voted</p></div>${p.closed ? '<span class="pbadge2">Closed</span>' : mine(p).length ? '<span class="pbadge2 ok">Voted</span>' : '<span class="pbadge2 go">Your vote</span>'}</header>
+      <div class="popts">${rows || '<p class="tag">No options yet. Add one below.</p>'}</div>
+      ${p.closed ? '' : `<form class="padd" data-addopt="${esc(p.id)}"><input name="label" maxlength="80" placeholder="Add another option…" value="${esc(pollAdd[p.id] || '')}" autocomplete="off" aria-label="Add another option"><button class="ghost sm">Add</button></form>`}
+      <footer><span class="pstat">${status}</span><span class="pacts">
+        ${p.closed && leaders.length === 1 && canEdit(t) ? `<button class="ghost sm" data-toidea="${esc(leaders[0].id)}">Add “${esc(leaders[0].label)}” to Ideas</button>` : ''}
+        ${canManage ? `<button class="ghost sm" data-closepoll="${esc(p.id)}">${p.closed ? 'Reopen' : 'Close vote'}</button><button class="ghost sm danger" data-delpoll="${esc(p.id)}">Delete</button>` : ''}
+      </span></footer></article>`;
+  };
+  const d = pollDraft;
+  const looksLikeChoices = i => /option|choice|ideas?\b|which|where|\bvs\b|\?/i.test(i.title);
+  const seeds = items.filter(i => i.trip === t.id && !i.day && (i.notes || '').split('\n').map(x => x.trim()).filter(Boolean).length >= 2)
+    .filter(looksLikeChoices).slice(0, 3);
+  const form = d ? `<form class="poll pnew" id="pollNew"><h3>Start a vote</h3>
+      <label>Question<input name="q" maxlength="120" required placeholder="e.g. Where should we go for our day trip?" value="${esc(d.q)}"></label>
+      <div class="pnopts">${d.opts.map((o, k) => `<div class="pnrow"><input data-o="${k}" maxlength="80" placeholder="Option ${k + 1}${k === 0 ? ' (e.g. Bath)' : k === 1 ? ' (e.g. Oxford)' : ''}" value="${esc(o)}" aria-label="Option ${k + 1}">${d.opts.length > 2 ? `<button type="button" class="pdel" data-rmo="${k}" aria-label="Remove option ${k + 1}">×</button>` : ''}</div>`).join('')}</div>
+      <button type="button" class="link" id="pnMore">+ Another option</button>
+      <label class="chk"><input type="checkbox" name="multi" ${d.multi ? 'checked' : ''}> Let people pick more than one</label>
+      <div class="pnacts"><button class="primary">Start vote</button><button type="button" class="ghost" id="pnCancel">Cancel</button></div></form>`
+    : `<button class="pstart" id="pollStart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>Start a vote</button>${seeds.length ? `<p class="pseeds">Or start from an idea: ${seeds.map(i => `<button class="pc" data-seed="${esc(i.id)}">${esc(i.title)}</button>`).join('')}</p>` : ''}`;
+  B.innerHTML = form + (ps.length ? ps.map(card).join('') : (d ? '' : '<p class="pempty">Can’t agree on something? Start a vote. Everyone on the trip can add options and pick their favourite, and you’ll see who chose what.</p>'));
+  // ── wiring ──
+  $('#pollStart') && ($('#pollStart').onclick = () => { pollDraft = { q: '', opts: ['', ''], multi: false }; renderPolls(); $('#pollNew [name=q]').focus(); });
+  const F = $('#pollNew');
+  if (F) {
+    const keep = () => { d.q = F.q.value; d.multi = F.multi.checked; F.querySelectorAll('[data-o]').forEach(i => d.opts[+i.dataset.o] = i.value); };
+    $('#pnMore').onclick = () => { keep(); d.opts.push(''); renderPolls(); F.ownerDocument.querySelector(`#pollNew [data-o="${d.opts.length - 1}"]`).focus(); };
+    F.querySelectorAll('[data-rmo]').forEach(b => b.onclick = () => { keep(); d.opts.splice(+b.dataset.rmo, 1); renderPolls(); });
+    $('#pnCancel').onclick = () => { pollDraft = null; renderPolls(); };
+    F.querySelectorAll('[data-o]').forEach(i => i.onkeydown = e => { if (e.key === 'Enter' && +i.dataset.o === d.opts.length - 1 && i.value.trim()) { e.preventDefault(); $('#pnMore').click(); } });
+    F.onsubmit = async e => { e.preventDefault(); keep();
+      const q = d.q.trim(), opts = [...new Set(d.opts.map(o => o.trim()).filter(Boolean))];
+      if (!q) return toast('Add a question first');
+      if (opts.length < 2) return toast('Add at least two options');
+      const id = uuid(), now = Date.now();
+      let { error } = await sb.from('trip_polls').insert({ id, trip_id: t.id, question: q, multi: d.multi, created_by: me.id });
+      if (!error) ({ error } = await sb.from('trip_poll_options').insert(opts.map((label, k) => ({ id: uuid(), poll_id: id, trip_id: t.id, label, added_by: me.id, created_at: new Date(now + k).toISOString() }))));
+      if (error) return fail(error);
+      pollDraft = null; toast('Vote started. Everyone on the trip can see it now.'); reload();
+      polls.push({ id, trip_id: t.id, question: q, multi: d.multi, closed: false, created_by: me.id, created_at: new Date().toISOString() });
+      opts.forEach((label, k) => pollOpts.push({ id: 'tmp' + k, poll_id: id, trip_id: t.id, label, added_by: me.id, created_at: new Date(now + k).toISOString() }));
+      render(); };
+  }
+  B.querySelectorAll('[data-seed]').forEach(b => b.onclick = () => { const i = items.find(x => x.id === b.dataset.seed);
+    const opts = [...new Set(i.notes.split('\n').map(x => x.replace(/^[\s•*\-–\d.)]+/, '').trim()).filter(Boolean))].slice(0, 12);
+    pollDraft = { q: /\?$/.test(i.title) ? i.title : `Which should we pick? (${i.title})`, opts, multi: false };
+    if (/day trip/i.test(i.title)) pollDraft.q = 'Where should we go for our day trip?';
+    renderPolls(); $('#pollNew [name=q]').select(); });
+  B.querySelectorAll('[data-vote]').forEach(b => b.onclick = () => castVote(polls.find(p => p.id === b.dataset.poll), b.dataset.vote));
+  B.querySelectorAll('[data-addopt]').forEach(f => { const pid = f.dataset.addopt;
+    f.label.oninput = () => { pollAdd[pid] = f.label.value; };
+    f.onsubmit = async e => { e.preventDefault(); const label = f.label.value.trim(); if (!label) return;
+      if (pollOpts.some(o => o.poll_id === pid && o.label.toLowerCase() === label.toLowerCase())) return toast(`“${label}” is already an option`);
+      const row = { id: uuid(), poll_id: pid, trip_id: t.id, label, added_by: me.id };
+      pollOpts.push({ ...row, created_at: new Date().toISOString() }); delete pollAdd[pid]; renderPolls();
+      const { error } = await sb.from('trip_poll_options').insert(row); if (error) { fail(error); reload(); } }; });
+  B.querySelectorAll('[data-delopt]').forEach(b => b.onclick = async () => { const o = pollOpts.find(x => x.id === b.dataset.delopt); if (!o) return;
+    pollOpts = pollOpts.filter(x => x !== o); renderPolls();
+    const { error } = await sb.from('trip_poll_options').delete().eq('id', o.id); if (error) { fail(error); reload(); } else toast(`Removed “${o.label}”`); });
+  B.querySelectorAll('[data-closepoll]').forEach(b => b.onclick = async () => { const p = polls.find(x => x.id === b.dataset.closepoll); p.closed = !p.closed; render();
+    const { error } = await sb.from('trip_polls').update({ closed: p.closed }).eq('id', p.id); if (error) { p.closed = !p.closed; render(); return fail(error); }
+    toast(p.closed ? 'Vote closed' : 'Vote reopened'); });
+  B.querySelectorAll('[data-delpoll]').forEach(b => b.onclick = async () => { const p = polls.find(x => x.id === b.dataset.delpoll);
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to delete'; setTimeout(() => { if (b.isConnected) { b.dataset.sure = ''; b.textContent = 'Delete'; } }, 3500); return; }
+    const { error } = await sb.from('trip_polls').delete().eq('id', p.id); if (error) return fail(error);
+    polls = polls.filter(x => x !== p); render(); toast('Vote deleted'); });
+  B.querySelectorAll('[data-toidea]').forEach(b => b.onclick = async () => { const o = pollOpts.find(x => x.id === b.dataset.toidea);
+    const { error } = await sb.from('items').insert(itemToRow({ trip: t.id, type: 'activity', title: o.label, notes: o.note || '', link: o.link || '', pos: Date.now() / 1e3 }));
+    if (error) return fail(error); toast(`Added “${o.label}” to Ideas. Give it a day when you’re ready.`); reload(); });
+}
+async function castVote(p, optId) {
+  if (!p || p.closed) return;
+  const t = cur(), mineV = votes.filter(v => v.poll_id === p.id && v.user_id === me.id), had = mineV.some(v => v.option_id === optId);
+  const drop = had ? mineV.filter(v => v.option_id === optId) : p.multi ? [] : mineV;
+  votes = votes.filter(v => !drop.includes(v));
+  if (!had) votes.push({ option_id: optId, poll_id: p.id, trip_id: t.id, user_id: me.id, created_at: new Date().toISOString() });
+  render();
+  let error = null;
+  for (const v of drop) { if (error) break; ({ error } = await sb.from('trip_poll_votes').delete().eq('option_id', v.option_id).eq('user_id', me.id)); }
+  if (!error && !had) ({ error } = await sb.from('trip_poll_votes').insert({ option_id: optId, poll_id: p.id, trip_id: t.id, user_id: me.id }));
+  if (error) { fail(error); reload(); }
+}
 function passengers(t) {
   if (!t) return [];
   const o = profById(t.owner);
