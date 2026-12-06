@@ -47,6 +47,8 @@ begin
                                'old_record', case when TG_OP = 'UPDATE' then to_jsonb(OLD) end),
     timeout_milliseconds := 5000);
   return NEW;
+exception when others then
+  return NEW;   -- a notification problem must never stop a photo or vote from saving
 end $$;
 revoke all on function public.waypoint_notify() from public, anon, authenticated;
 
