@@ -85,11 +85,16 @@ async function handle(ev: { table: string; type: string; record: Row; old_record
   if (ev.table === "trip_polls" && ev.type === "UPDATE" && r.closed && !ev.old_record?.closed) {
     const [{ data: opts }, { data: votes }] = await Promise.all([
       db.from("trip_poll_options").select("id,label").eq("poll_id", r.id),
-      db.from("trip_poll_votes").select("option_id").eq("poll_id", r.id),
+      db.from("trip_poll_votes").select("option_id,rank").eq("poll_id", r.id),
     ]);
-    const n = (o: Row) => (votes || []).filter((v: Row) => v.option_id === o.id).length;
-    const top = Math.max(0, ...(opts || []).map(n)), win = top ? (opts || []).filter((o: Row) => n(o) === top) : [];
-    const body = win.length === 1 ? `The winner is ${win[0].label} (${top} vote${top === 1 ? "" : "s"}).` : win.length ? `It's a tie: ${win.map((o: Row) => o.label).join(" and ")}.` : "It closed with no votes.";
+    const N = (opts || []).length, ranked = r.kind === "rank", unit = ranked ? "point" : "vote";
+    // ranked: 1st choice = N points, 2nd = N-1 …; otherwise one vote each
+    const n = (o: Row) => (votes || []).filter((v: Row) => v.option_id === o.id).reduce((s: number, v: Row) => s + (ranked ? Math.max(0, N - (v.rank ?? 1) + 1) : 1), 0);
+    const firsts = (o: Row) => (votes || []).filter((v: Row) => v.option_id === o.id && (v.rank ?? 1) === 1).length;
+    const top = Math.max(0, ...(opts || []).map(n));
+    let win = top ? (opts || []).filter((o: Row) => n(o) === top) : [];
+    if (ranked && win.length > 1) { const f = Math.max(...win.map(firsts)); win = win.filter((o: Row) => firsts(o) === f); }
+    const body = win.length === 1 ? `The winner is ${win[0].label} (${top} ${unit}${top === 1 ? "" : "s"}).` : win.length ? `It's a tie: ${win.map((o: Row) => o.label).join(" and ")}.` : "It closed with no votes.";
     return send(r.trip_id, r.closed_by || null, { title: `✅ Vote closed: ${r.question}`, body, tag: `poll-${r.id}`, url: url("votes") });
   }
   if (ev.table === "trip_photos" && ev.type === "INSERT") {

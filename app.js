@@ -2197,7 +2197,51 @@ function renderPolls() {
   const open = ps.filter(p => !p.closed), todo = open.filter(p => !mine(p).length).length;
   $('#pollsSub').textContent = ps.length ? `${open.length} open${todo ? ` · ${todo} waiting for your vote` : ' · you’re all caught up'}` : 'Let everyone weigh in on a decision';
   const firstName = n => String(n || '').split(' ')[0];
+  const thumb = o => photoUrl(o.photo_path) ? `<img class="pimg" src="${esc(photoUrl(o.photo_path))}" alt="" loading="lazy">` : '';
+  const sideBtns = (o, p) => `${o.link && hostOf(o.link) ? `<a class="plink" href="${esc(o.link)}" target="_blank" rel="noopener" title="Open ${esc(hostOf(o.link))}" aria-label="More about ${esc(o.label)} (opens ${esc(hostOf(o.link))})"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : ''}
+        ${!p.closed ? `<button class="pdel pedit${optEdit === o.id ? ' on' : ''}" data-editopt="${esc(o.id)}" aria-label="Add a picture, link or description to ${esc(o.label)}" aria-expanded="${optEdit === o.id}" title="Picture, link & description"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/></svg></button>` : ''}`;
+  // ranked vote: everyone orders the options; 1st choice earns the most points
+  const rankCard = p => {
+    const R = rankResults(p), who = R.voters, waiting = vs.filter(v => !who.has(v.id));
+    const by = personById(t, p.created_by), canManage = p.created_by === me.id || canEdit(t);
+    const myIds = myRanking(p), ranked = myIds.map(id => R.os.find(o => o.id === id)).filter(Boolean), pool = R.os.filter(o => !myIds.includes(o.id));
+    const top = Math.max(0, ...R.os.map(o => R.score.get(o.id)));
+    const arrow = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d === 'up' ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'}" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    const mineHtml = p.closed ? '' : `<div class="rankme">
+        <p class="rlab">Your ranking <span>${ranked.length ? (pool.length ? 'add the rest, or use the arrows to reorder' : 'use the arrows to reorder · saved automatically') : 'tap the options in order, favourite first'}</span></p>
+        ${ranked.length ? `<ol class="rlist">${ranked.map((o, i) => `<li><span class="rn">${i + 1}</span>${thumb(o)}<b>${esc(o.label)}</b>
+          <button class="rbtn" data-rk="up" data-opt="${esc(o.id)}" data-poll="${esc(p.id)}" ${i === 0 ? 'disabled' : ''} aria-label="Move ${esc(o.label)} up">${arrow('up')}</button>
+          <button class="rbtn" data-rk="down" data-opt="${esc(o.id)}" data-poll="${esc(p.id)}" ${i === ranked.length - 1 ? 'disabled' : ''} aria-label="Move ${esc(o.label)} down">${arrow('down')}</button>
+          <button class="rbtn rx" data-rk="out" data-opt="${esc(o.id)}" data-poll="${esc(p.id)}" aria-label="Take ${esc(o.label)} out of your ranking">×</button></li>`).join('')}</ol>` : ''}
+        ${pool.length ? `<div class="rpool">${pool.map(o => `<button class="rchip" data-rk="add" data-opt="${esc(o.id)}" data-poll="${esc(p.id)}">${thumb(o)}<span>${esc(o.label)}</span><i>${ordinal(ranked.length + 1)}</i></button>`).join('')}</div>` : ''}
+      </div>`;
+    const rows = R.sorted.map((o, i) => { const sc = R.score.get(o.id), lead = R.leaders.includes(o), pct = top ? Math.round(sc / top * 100) : 0;
+      const ppl = R.pv.filter(v => v.option_id === o.id).sort((a, b) => (a.rank ?? 1) - (b.rank ?? 1)).map(v => ({ x: personById(t, v.user_id), r: v.rank ?? 1 }));
+      const n = ppl.length;
+      return `<div class="popt rrow${lead ? ' lead' : ''}${p.closed ? ' done' : ''}">
+        <div class="pvote rbox" aria-label="${esc(o.label)}: ${sc} points">
+          <i class="pfill" style="width:${pct}%"></i>
+          <span class="rpos">${R.voters.size ? i + 1 : '–'}</span>${thumb(o)}
+          <span class="ptx"><b>${p.closed && lead ? '<span class="crown" aria-hidden="true">★</span>' : ''}${esc(o.label)}</b>${o.note ? `<em>${esc(o.note)}</em>` : ''}${o.link && hostOf(o.link) ? `<small class="phost">${esc(hostOf(o.link))}</small>` : ''}</span>
+          <span class="pwho">${ppl.map(({ x, r }) => `<span class="rav" title="${esc(x.name)}: ${ordinal(r)} choice">${avatar(x.name, x.key, ' sm')}<i>${r}</i></span>`).join('')}</span>
+          <span class="pnum">${sc}<small>pts</small></span>
+        </div>${sideBtns(o, p)}
+      </div>${optEdit === o.id && !p.closed ? optEditor(o, (o.added_by === me.id || canManage) && !n) : ''}`; }).join('');
+    const status = p.closed ? (R.leaders.length === 1 ? `Decided: <b>${esc(R.leaders[0].label)}</b> with ${R.score.get(R.leaders[0].id)} points` : R.leaders.length ? `Tie between ${R.leaders.map(o => `<b>${esc(o.label)}</b>`).join(' and ')}` : 'Closed with no votes')
+      : waiting.length ? `Waiting on ${waiting.map(v => esc(v.id === me.id ? 'you' : firstName(v.name))).join(', ')}` : 'Everyone has ranked';
+    return `<article class="poll rankpoll${p.closed ? ' closed' : ''}">
+      <header><div><h3>${esc(p.question)}</h3><p>${esc(by.id === me.id ? 'You' : firstName(by.name))} asked · rank the options · ${who.size} of ${vs.length} voted</p></div>${p.closed ? '<span class="pbadge2">Closed</span>' : myIds.length ? '<span class="pbadge2 ok">Ranked</span>' : '<span class="pbadge2 go">Your vote</span>'}</header>
+      ${mineHtml}
+      <div class="rres"><p class="rlab">${p.closed ? 'Final result' : 'Results so far'} <span>1st choice = ${R.N} pts${R.N > 1 ? `, 2nd = ${R.N - 1}` : ''}${R.N > 2 ? ', and so on' : ''}</span></p>
+        <div class="popts">${rows || '<p class="tag">No options yet. Add one below.</p>'}</div></div>
+      ${p.closed ? '' : `<form class="padd" data-addopt="${esc(p.id)}"><input name="label" maxlength="80" placeholder="Add another option…" value="${esc(pollAdd[p.id] || '')}" autocomplete="off" aria-label="Add another option"><button class="ghost sm">Add</button></form>`}
+      <footer><span class="pstat">${status}</span><span class="pacts">
+        ${p.closed && R.leaders.length === 1 && canEdit(t) ? `<button class="ghost sm" data-toidea="${esc(R.leaders[0].id)}">Add “${esc(R.leaders[0].label)}” to Ideas</button>` : ''}
+        ${canManage ? `<button class="ghost sm" data-closepoll="${esc(p.id)}">${p.closed ? 'Reopen' : 'Close vote'}</button><button class="ghost sm danger" data-delpoll="${esc(p.id)}">Delete</button>` : ''}
+      </span></footer></article>`;
+  };
   const card = p => {
+    if (p.kind === 'rank') return rankCard(p);
     const os = pollOpts.filter(o => o.poll_id === p.id).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
     const pv = votes.filter(v => v.poll_id === p.id), who = new Set(pv.map(v => v.user_id)), my = new Set(mine(p).map(v => v.option_id));
     const count = o => pv.filter(v => v.option_id === o.id).length, top = Math.max(0, ...os.map(count));
@@ -2226,6 +2270,7 @@ function renderPolls() {
       ${p.closed ? '' : `<form class="padd" data-addopt="${esc(p.id)}"><input name="label" maxlength="80" placeholder="Add another option…" value="${esc(pollAdd[p.id] || '')}" autocomplete="off" aria-label="Add another option"><button class="ghost sm">Add</button></form>`}
       <footer><span class="pstat">${status}</span><span class="pacts">
         ${p.closed && leaders.length === 1 && canEdit(t) ? `<button class="ghost sm" data-toidea="${esc(leaders[0].id)}">Add “${esc(leaders[0].label)}” to Ideas</button>` : ''}
+        ${canManage && !p.closed ? `<button class="ghost sm" data-torank="${esc(p.id)}" title="Everyone’s current pick counts as their 1st choice until they rank">Switch to ranking</button>` : ''}
         ${canManage ? `<button class="ghost sm" data-closepoll="${esc(p.id)}">${p.closed ? 'Reopen' : 'Close vote'}</button><button class="ghost sm danger" data-delpoll="${esc(p.id)}">Delete</button>` : ''}
       </span></footer></article>`;
   };
@@ -2245,15 +2290,17 @@ function renderPolls() {
             <label><span>Description <span class="opt">(optional)</span></span><input data-on="${k}" maxlength="140" placeholder="e.g. Roman Baths + Christmas market, 1h 30 by train" value="${esc(o.note)}" autocomplete="off"></label>
             <div class="poacts"><button type="button" class="ghost sm" data-pe="${k}">Done</button></div></div>` : ''}`; }).join('')}</div>
       <button type="button" class="link" id="pnMore">+ Another option</button>
-      <label class="chk"><input type="checkbox" name="multi" ${d.multi ? 'checked' : ''}> Let people pick more than one</label>
+      <fieldset class="pmode"><legend>How should people vote?</legend>
+        ${[['rank', 'Rank them', 'Best when there are several good options'], ['pick', 'Pick one', 'Quick yes-or-no style choice'], ['multi', 'Pick any', 'Choose every option you’d be happy with']].map(([v, l, h]) => `<label class="pm2${(d.mode || 'pick') === v ? ' on' : ''}"><input type="radio" name="mode" value="${v}" ${(d.mode || 'pick') === v ? 'checked' : ''}><b>${l}</b><span>${h}</span></label>`).join('')}
+      </fieldset>
       <div class="pnacts"><button class="primary">Start vote</button><button type="button" class="ghost" id="pnCancel">Cancel</button></div></form>`
     : `<button class="pstart" id="pollStart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>Start a vote</button>${seeds.length ? `<p class="pseeds">Or start from an idea: ${seeds.map(i => `<button class="pc" data-seed="${esc(i.id)}">${esc(i.title)}</button>`).join('')}</p>` : ''}`;
   B.innerHTML = form + (ps.length ? ps.map(card).join('') : (d ? '' : '<p class="pempty">Can’t agree on something? Start a vote. Everyone on the trip can add options and pick their favourite, and you’ll see who chose what.</p>'));
   // ── wiring ──
-  $('#pollStart') && ($('#pollStart').onclick = () => { pollDraft = { q: '', opts: [newOpt(), newOpt()], multi: false }; renderPolls(); $('#pollNew [name=q]').focus(); });
+  $('#pollStart') && ($('#pollStart').onclick = () => { pollDraft = { q: '', opts: [newOpt(), newOpt()], mode: 'rank' }; renderPolls(); $('#pollNew [name=q]').focus(); });
   const F = $('#pollNew');
   if (F) {
-    const keep = () => { d.q = F.q.value; d.multi = F.multi.checked; F.querySelectorAll('[data-o]').forEach(i => d.opts[+i.dataset.o].label = i.value); F.querySelectorAll('[data-ol]').forEach(i => d.opts[+i.dataset.ol].link = i.value); F.querySelectorAll('[data-on]').forEach(i => d.opts[+i.dataset.on].note = i.value); };
+    const keep = () => { d.q = F.q.value; d.mode = F.mode.value || 'pick'; F.querySelectorAll('[data-o]').forEach(i => d.opts[+i.dataset.o].label = i.value); F.querySelectorAll('[data-ol]').forEach(i => d.opts[+i.dataset.ol].link = i.value); F.querySelectorAll('[data-on]').forEach(i => d.opts[+i.dataset.on].note = i.value); };
     $('#pnMore').onclick = () => { keep(); d.opts.push(newOpt()); d.open = null; renderPolls(); F.ownerDocument.querySelector(`#pollNew [data-o="${d.opts.length - 1}"]`).focus(); };
     F.querySelectorAll('[data-rmo]').forEach(b => b.onclick = () => { keep(); const [gone] = d.opts.splice(+b.dataset.rmo, 1); if (gone.photo) sb.storage.from('photos').remove([gone.photo]); d.open = null; renderPolls(); });
     F.querySelectorAll('[data-pe]').forEach(b => b.onclick = () => { keep(); const k = +b.dataset.pe; d.open = d.open === k ? null : k; renderPolls(); if (d.open != null) $(`#pollNew [data-ol="${k}"]`)?.focus(); });
@@ -2271,19 +2318,32 @@ function renderPolls() {
       if (!q) return toast('Add a question first');
       if (opts.length < 2) return toast('Add at least two options');
       const id = uuid(), now = Date.now();
-      let { error } = await sb.from('trip_polls').insert({ id, trip_id: t.id, question: q, multi: d.multi, created_by: me.id });
+      const mode = d.mode || 'pick', multi = mode === 'multi';
+      let { error } = await sb.from('trip_polls').insert({ id, trip_id: t.id, question: q, multi, kind: mode === 'rank' ? 'rank' : 'pick', created_by: me.id });
       if (!error) ({ error } = await sb.from('trip_poll_options').insert(opts.map((o, k) => ({ id: uuid(), poll_id: id, trip_id: t.id, label: o.label, link: cleanLink(o.link) || null, note: o.note.trim() || null, photo_path: o.photo || null, added_by: me.id, created_at: new Date(now + k).toISOString() }))));
       if (error) return fail(error);
       pollDraft = null; toast('Vote started. Everyone on the trip can see it now.'); reload();
-      polls.push({ id, trip_id: t.id, question: q, multi: d.multi, closed: false, created_by: me.id, created_at: new Date().toISOString() });
+      polls.push({ id, trip_id: t.id, question: q, multi, kind: mode === 'rank' ? 'rank' : 'pick', closed: false, created_by: me.id, created_at: new Date().toISOString() });
       opts.forEach((o, k) => pollOpts.push({ id: 'tmp' + k, poll_id: id, trip_id: t.id, label: o.label, link: cleanLink(o.link) || null, note: o.note.trim() || null, photo_path: o.photo || null, added_by: me.id, created_at: new Date(now + k).toISOString() }));
       render(); };
   }
   B.querySelectorAll('[data-seed]').forEach(b => b.onclick = () => { const i = items.find(x => x.id === b.dataset.seed);
     const opts = [...new Set(i.notes.split('\n').map(x => x.replace(/^[\s•*\-–\d.)]+/, '').trim()).filter(Boolean))].slice(0, 12);
-    pollDraft = { q: /\?$/.test(i.title) ? i.title : `Which should we pick? (${i.title})`, opts: opts.map(label => newOpt(label)), multi: false };
+    pollDraft = { q: /\?$/.test(i.title) ? i.title : `Which should we pick? (${i.title})`, opts: opts.map(label => newOpt(label)), mode: 'rank' };
     if (/day trip/i.test(i.title)) pollDraft.q = 'Where should we go for our day trip?';
     renderPolls(); $('#pollNew [name=q]').select(); });
+  B.querySelectorAll('[name=mode]').forEach(r => r.onchange = () => { B.querySelectorAll('.pm2').forEach(l => l.classList.toggle('on', l.contains(r) ? r.checked : false)); });
+  B.querySelectorAll('[data-rk]').forEach(b => b.onclick = () => { const p = polls.find(x => x.id === b.dataset.poll), id = b.dataset.opt; if (!p || p.closed) return;
+    const ids = myRanking(p), i = ids.indexOf(id);
+    if (b.dataset.rk === 'add' && i < 0) ids.push(id);
+    else if (b.dataset.rk === 'out' && i >= 0) ids.splice(i, 1);
+    else if (b.dataset.rk === 'up' && i > 0) [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
+    else if (b.dataset.rk === 'down' && i >= 0 && i < ids.length - 1) [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]];
+    else return;
+    setRank(p, ids, b.dataset.rk, id); });
+  B.querySelectorAll('[data-torank]').forEach(b => b.onclick = async () => { const p = polls.find(x => x.id === b.dataset.torank); p.kind = 'rank'; render();
+    const { error } = await sb.from('trip_polls').update({ kind: 'rank' }).eq('id', p.id); if (error) { p.kind = 'pick'; render(); return fail(error); }
+    toast('Now a ranked vote. Current picks count as 1st choice until people rank.'); });
   B.querySelectorAll('[data-vote]').forEach(b => b.onclick = () => castVote(polls.find(p => p.id === b.dataset.poll), b.dataset.vote));
   B.querySelectorAll('[data-addopt]').forEach(f => { const pid = f.dataset.addopt;
     f.label.oninput = () => { pollAdd[pid] = f.label.value; };
@@ -2341,6 +2401,33 @@ async function setOptPhoto(o, file) {
     if (old) sb.storage.from('photos').remove([old]);
     o.photo_path = path; renderPolls(); toast('Picture added');
   } catch (e) { fail(e); }
+}
+const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+// my order for a ranked vote (a pick made before the vote became ranked counts as 1st)
+const myRanking = p => votes.filter(v => v.poll_id === p.id && v.user_id === me.id).sort((a, b) => (a.rank ?? 1) - (b.rank ?? 1) || String(a.created_at).localeCompare(String(b.created_at))).map(v => v.option_id);
+// points: with N options, a 1st choice is worth N, 2nd N-1 … ties broken by who has more 1st choices
+function rankResults(p) {
+  const os = pollOpts.filter(o => o.poll_id === p.id).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))), N = os.length;
+  const pv = votes.filter(v => v.poll_id === p.id && os.some(o => o.id === v.option_id)), score = new Map(os.map(o => [o.id, 0])), firsts = new Map(os.map(o => [o.id, 0]));
+  for (const v of pv) { const r = v.rank ?? 1; score.set(v.option_id, score.get(v.option_id) + Math.max(0, N - r + 1)); if (r === 1) firsts.set(v.option_id, firsts.get(v.option_id) + 1); }
+  const sorted = [...os].sort((a, b) => score.get(b.id) - score.get(a.id) || firsts.get(b.id) - firsts.get(a.id) || String(a.created_at).localeCompare(String(b.created_at)));
+  const best = sorted[0], leaders = best && score.get(best.id) ? sorted.filter(o => score.get(o.id) === score.get(best.id) && firsts.get(o.id) === firsts.get(best.id)) : [];
+  return { os, N, pv, score, firsts, sorted, leaders, voters: new Set(pv.map(v => v.user_id)) };
+}
+// save my ranking: shown straight away, written a moment later so quick reordering is one save
+const rankTimers = {}; let rankChain = Promise.resolve();
+function setRank(p, ids, how, optId) {
+  votes = votes.filter(v => !(v.poll_id === p.id && v.user_id === me.id));
+  ids.forEach((id, i) => votes.push({ option_id: id, poll_id: p.id, trip_id: p.trip_id, user_id: me.id, rank: i + 1, created_at: new Date().toISOString() }));
+  render();
+  const again = how === 'add' || how === 'out' ? null : $(`#pollsBody [data-rk="${how}"][data-opt="${optId}"]`); if (again && !again.disabled) again.focus();
+  clearTimeout(rankTimers[p.id]);
+  rankTimers[p.id] = setTimeout(() => { const save = [...ids];
+    rankChain = rankChain.then(async () => {
+      let { error } = await sb.from('trip_poll_votes').delete().eq('poll_id', p.id).eq('user_id', me.id);
+      if (!error && save.length) ({ error } = await sb.from('trip_poll_votes').insert(save.map((id, i) => ({ option_id: id, poll_id: p.id, trip_id: p.trip_id, user_id: me.id, rank: i + 1 }))));
+      if (error) { fail(error); reload(); }
+    }); }, 700);
 }
 async function castVote(p, optId) {
   if (!p || p.closed) return;
