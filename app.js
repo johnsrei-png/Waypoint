@@ -1988,7 +1988,8 @@ function renderLodgeEdit() {
       <button type="button" class="lx" data-rmlodge="${k}" aria-label="Remove this stay">×</button></div>`).join('')}
     ${!lodgeDraft.length && lodgeSuggest.length ? `<div class="bkimport"><span>Found in your plans: ${lodgeSuggest.map(x => `<b>${esc(x.name)}</b> (${fmt(x.from, {month:'short', day:'numeric'})}–${fmt(x.to, {month:'short', day:'numeric'})})`).join(', ')}. Waypoint is already using these.</span><button type="button" class="ghost" id="lodgeImport">Copy them here to edit</button></div>` : ''}
     <div class="acts" style="margin-top:4px"><button type="button" class="ghost" id="addLodge">+ Add a stay</button></div>`;
-  box.querySelectorAll('.lrowe').forEach(r => r.querySelectorAll('[data-f]').forEach(inp => inp.oninput = inp.onchange = () => { lodgeDraft[+r.dataset.k][inp.dataset.f] = inp.value; }));
+  box.querySelectorAll('.lrowe').forEach(r => r.querySelectorAll('[data-f]').forEach(inp => inp.oninput = inp.onchange = () => { const x = lodgeDraft[+r.dataset.k]; x[inp.dataset.f] = inp.value;
+    if (inp.dataset.f === 'address') { x.lat = null; x.lng = null; } }));   // a new address needs a new map point
   box.querySelectorAll('[data-rmlodge]').forEach(b => b.onclick = () => { lodgeDraft.splice(+b.dataset.rmlodge, 1); renderLodgeEdit(); });
   const im = $('#lodgeImport'); if (im) im.onclick = () => { lodgeDraft = lodgeSuggest.map(x => ({ id: crypto.randomUUID(), name: x.name, address: x.address, lat: x.lat, lng: x.lng, from: x.from, to: x.to })); renderLodgeEdit(); };
   $('#addLodge').onclick = () => { const last = lodgeDraft[lodgeDraft.length - 1]; lodgeDraft.push({ id: crypto.randomUUID(), name: '', address: '', from: last?.to || t.start, to: t.end }); renderLodgeEdit(); box.querySelector('.lrowe:last-of-type [data-f=name]')?.focus(); };
@@ -2051,11 +2052,15 @@ $('#tripForm').onsubmit = async e => {
     for (const x of lodgeDraft) {
       if (!x.name?.trim() && !x.address?.trim()) continue;
       if (!x.from || !x.to) { toast('Each stay needs a check-in and check-out day'); return; }
-      const was = (editing.lodging || []).find(o => o.id === x.id);
-      if (x.address && (x.lat == null || (was && was.address !== x.address))) { const g = await geocode(x.address); x.lat = g?.lat ?? null; x.lng = g?.lng ?? null; }
-      out.push({ id: x.id || crypto.randomUUID(), name: (x.name || x.address).trim().slice(0, 80), address: (x.address || '').trim(), lat: x.lat ?? null, lng: x.lng ?? null, from: x.from < x.to ? x.from : x.to, to: x.from < x.to ? x.to : x.from });
+      const addr = (x.address || '').trim();
+      if (addr && (x.lat == null || x.geoFor !== addr)) { const g = await geocode(addr); x.lat = g?.lat ?? null; x.lng = g?.lng ?? null;
+        if (!g) toast(`Couldn’t find “${addr}” on the map. Try adding the postcode.`); }
+      if (!addr) { x.lat = null; x.lng = null; }
+      out.push({ id: x.id || crypto.randomUUID(), name: (x.name || x.address).trim().slice(0, 80), address: addr, lat: x.lat ?? null, lng: x.lng ?? null, geoFor: x.lat != null ? addr : null, from: x.from < x.to ? x.from : x.to, to: x.from < x.to ? x.to : x.from });
     }
     row.lodging = out.sort((a, b) => a.from.localeCompare(b.from));
+    const clash = row.lodging.find((a, k) => row.lodging.some((b, j) => j > k && a.from < b.to && b.from < a.to));
+    if (clash) toast(`Two stays overlap around ${fmt(clash.from, { month: 'short', day: 'numeric' })}. Waypoint uses the first one for those nights.`);
   }
   if (editing && tsDraft) { const out = {}; for (const [k, v] of Object.entries(tsDraft)) { if (!v.label?.trim()) continue; out[k] = { label: v.label.trim().slice(0, 30), color: okColor(v.color) || '#6b7280', icon: ICONS[v.icon] ? v.icon : 'pin' }; } row.type_styles = out; }
   const was = editing; closeSheets();
