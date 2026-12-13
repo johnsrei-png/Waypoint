@@ -58,6 +58,7 @@ const svg = k => iconSvg(ty(k).icon);
 const pad = n => String(n).padStart(2, '0');
 const iso = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 const parse = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
+const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const today = () => iso(new Date());
 // "16 days to go", "Day 4 of 13", "Trip complete"
 function countdown(t) {
@@ -86,7 +87,7 @@ if (!window.supabase) {
 const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
 // ── Offline: saved copy of the trip, an outbox for changes, downloaded tickets ──
-const CACHE_KEY = 'wp.cache.v1', OUT_KEY = 'wp.outbox.v1', TICKET_CACHE = 'wp-tickets-v1';
+const CACHE_KEY = 'wp.cache.v1', OUT_KEY = 'wp.outbox.v1', TICKET_CACHE = 'wp-tickets-v1', DOC_CACHE = 'wp-docs-v1';
 let raw = null, outbox = [], offline = false, savedAt = 0, flushing = false;
 let forced = (() => { try { return localStorage.getItem('wp.forceOffline') === '1'; } catch (e) { return false; } })();
 try { outbox = JSON.parse(localStorage.getItem(OUT_KEY) || '[]'); } catch (e) {}
@@ -112,7 +113,7 @@ async function sendSteps(table, steps) {
 }
 function queueWrite(table, steps) {
   const ins = steps.find(([m]) => m === 'insert');
-  if (ins && ['items', 'trips', 'bookings', 'trip_lists', 'trip_polls', 'trip_poll_options'].includes(table)) {       // give new rows their id now, so later edits can find them
+  if (ins && ['items', 'trips', 'bookings', 'trip_lists', 'trip_polls', 'trip_poll_options', 'trip_docs'].includes(table)) {       // give new rows their id now, so later edits can find them
     const rows = Array.isArray(ins[1][0]) ? ins[1][0] : [ins[1][0]];
     for (const r of rows) if (!r.id) r.id = crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const v = Math.random() * 16 | 0; return (c === 'x' ? v : (v & 3 | 8)).toString(16); });
   }
@@ -184,13 +185,14 @@ async function setForced(on) {
   else { offline = !navigator.onLine; netBar(); if (navigator.onLine) { toast('Back online'); await flush(); reload(); subscribe(); } else toast('Offline mode off · waiting for a connection'); }
 }
 async function offlineCounts() {
-  const files = bookings.flatMap(b => b.files.map(f => f.path));
-  let tickets = 0, media = 0;
+  const files = bookings.flatMap(b => b.files.map(f => f.path)), dfiles = docs.flatMap(d => d.files.map(f => f.path));
+  let tickets = 0, media = 0, dsaved = 0;
   if ('caches' in window) {
     const c = await caches.open(TICKET_CACHE); for (const p of files) if (await c.match(ticketKey(p))) tickets++;
     for (const u of mediaUrls()) if (await caches.match(u)) media++;
+    const dc = await caches.open(DOC_CACHE); for (const p of dfiles) if (await dc.match(docKey(p))) dsaved++;
   }
-  return { tickets, ticketsAll: files.length, media, mediaAll: mediaUrls().length };
+  return { tickets, ticketsAll: files.length, media, mediaAll: mediaUrls().length, docs: dsaved, docsAll: dfiles.length };
 }
 function mediaUrls() {
   const t = cur(), list = items.filter(i => i.trip === t?.id && i.photo).map(i => photoUrl(i.photo));
@@ -209,17 +211,18 @@ async function renderNet() {
     <div class="netlist">
       <div><span>Trip details saved</span><b>${esc(time)}</b></div>
       <div><span>Tickets &amp; QR codes downloaded</span><b id="nTk">…</b></div>
+      <div><span>Travel documents downloaded</span><b id="nDc">…</b></div>
       <div><span>Plan photos &amp; profile pictures saved</span><b id="nMd">…</b></div>
       <div><span>Changes waiting to sync</span><b>${n}</b></div>
     </div>
     <div class="acts">${navigator.onLine && !forced ? '<button class="primary" type="button" id="dlAll">Download everything now</button>' : ''}${n && navigator.onLine && !forced ? '<button class="ghost" type="button" id="syncNow">Sync now</button>' : ''}<button class="ghost" type="button" data-close>Close</button></div>
-    <p class="tag" style="white-space:normal;margin:0">Still needs a connection: uploading photos or tickets, album photos you haven’t opened, and parts of the map you haven’t viewed.</p>`;
+    <p class="tag" style="white-space:normal;margin:0">Still needs a connection: uploading photos, tickets or documents, album photos you haven’t opened, and parts of the map you haven’t viewed.</p>`;
   box.querySelector('[data-close]').onclick = closeSheets;
   $('#forceSw').onchange = e => setForced(e.target.checked);
   const sn = $('#syncNow'); if (sn) sn.onclick = () => flush();
   const dl = $('#dlAll'); if (dl) dl.onclick = async () => {
     dl.disabled = true; dl.textContent = 'Downloading…';
-    await cacheTickets();
+    await cacheTickets(); await cacheDocs();
     for (const u of mediaUrls()) { try { await fetch(u, { mode: 'no-cors' }); } catch (e) {} }   // the service worker saves these as they load
     await new Promise(r => setTimeout(r, 400));
     dl.textContent = 'All set'; toast('Everything is saved for offline'); renderNet();
@@ -227,6 +230,7 @@ async function renderNet() {
   const c = await offlineCounts();
   const tk = $('#nTk'), md = $('#nMd'); if (!tk) return;
   tk.textContent = c.ticketsAll ? `${c.tickets} of ${c.ticketsAll}${c.tickets === c.ticketsAll ? ' ✓' : ''}` : 'none yet'; tk.classList.toggle('ok', c.ticketsAll > 0 && c.tickets === c.ticketsAll);
+  const dcx = $('#nDc'); if (dcx) { dcx.textContent = c.docsAll ? `${c.docs} of ${c.docsAll}${c.docs === c.docsAll ? ' ✓' : ''}` : 'none yet'; dcx.classList.toggle('ok', c.docsAll > 0 && c.docs === c.docsAll); }
   md.textContent = c.mediaAll ? `${c.media} of ${c.mediaAll}${c.media === c.mediaAll ? ' ✓' : ''}` : 'none yet'; md.classList.toggle('ok', c.mediaAll > 0 && c.media === c.mediaAll);
 }
 // Tickets: download every booking's files to this device so they open with no signal
@@ -250,6 +254,143 @@ async function ticketLocal(paths) {          // object URLs for downloaded ticke
   if (rest.length && navigator.onLine) Object.assign(out, await signUrls(rest));
   return out;
 }
+// ── Travel documents (private bucket "docs": <trip id>/<document id>/<file>) ──
+// Every document you can see is downloaded to this device, so passports and insurance open with no signal.
+let docs = [], docsReady = false, docView = null, docEditing = null, docFiles = [], docNew = [];
+const DOC_KINDS = { passport: ['Passport', '🛂'], visa: ['Visa / ETA / ESTA', '🎫'], id: ['ID or driving licence', '🪪'], insurance: ['Travel insurance', '🛡️'], health: ['Health / vaccination', '💊'], booking: ['Booking confirmation', '🧾'], other: ['Other', '📄'] };
+const docRow = r => ({ id: r.id, trip: r.trip_id, owner: r.owner, kind: DOC_KINDS[r.kind] ? r.kind : 'other', title: r.title, person: r.person || '', expires: r.expires || '', notes: r.notes || '', private: !!r.private, files: Array.isArray(r.files) ? r.files : [], created: r.created_at || '' });
+const docKey = p => location.origin + '/__docs/' + encodeURIComponent(p);
+async function cacheDocs() {
+  if (!('caches' in window) || !navigator.onLine || !docsReady) return;
+  try {
+    const c = await caches.open(DOC_CACHE), want = docs.flatMap(d => d.files.map(f => f.path));
+    const keys = await c.keys(), have = new Set(keys.map(r => r.url));
+    for (const r of keys) if (!want.some(p => docKey(p) === r.url)) c.delete(r);   // removed, or no longer shared with you
+    const missing = want.filter(p => !have.has(docKey(p))); if (!missing.length) return;
+    const urls = await signUrls(missing, 'docs');
+    for (const p of missing) { if (!urls[p]) continue; const res = await fetch(urls[p]); if (res.ok) await c.put(docKey(p), res); }
+  } catch (e) { console.warn('document download', e); }
+}
+async function docLocal(paths) {
+  const out = {};
+  if ('caches' in window) { const c = await caches.open(DOC_CACHE); for (const p of paths) { const r = await c.match(docKey(p)); if (r) out[p] = URL.createObjectURL(await r.blob()); } }
+  const rest = paths.filter(p => !out[p]); if (rest.length && navigator.onLine) Object.assign(out, await signUrls(rest, 'docs'));
+  return out;
+}
+function openDocs(id) { docView = id || null; $('#docsOv').hidden = false; document.body.classList.add('ovopen'); renderDocs(); cacheDocs(); }
+function closeDocs() { $('#docsOv').hidden = true; docView = null; if ($('#plansOv').hidden && $('#bookOv').hidden && $('#albumOv').hidden && $('#pollsOv').hidden) document.body.classList.remove('ovopen'); }
+$('#docsOv').addEventListener('click', e => { if (e.target.id === 'docsOv' || e.target.closest('[data-closedoc]')) closeDocs(); });
+const docWho = d => d.person || (d.owner === me.id ? (me.name || 'You').split(' ')[0] : personName(d.owner).split(' ')[0]);
+function docExpiry(d, t) {
+  if (!d.expires) return '';
+  const left = Math.round((parse(d.expires) - parse(today())) / 864e5), bad = d.expires < t.end, soon = !bad && d.kind === 'passport' && d.expires < addDays(t.end, 183);
+  const txt = `Expires ${fmt(d.expires, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  return `<span class="dexp${bad ? ' bad' : soon ? ' warn' : ''}">${bad ? (left < 0 ? '⚠️ Expired · ' : '⚠️ Expires before the trip ends · ') : soon ? '⚠️ Expires within 6 months of the trip: check entry rules · ' : ''}${txt}</span>`;
+}
+async function renderDocs() {
+  const t = cur(), box = $('#docsBody'); if (!t) return closeDocs();
+  $('#docAdd').hidden = !docsReady;
+  if (!docsReady) { $('#docsSub').textContent = ''; box.innerHTML = '<p class="status">Documents need a quick database update before they can be used.</p>'; return; }
+  const list = docs.filter(d => d.trip === t.id).sort((a, b) => docWho(a).localeCompare(docWho(b)) || Object.keys(DOC_KINDS).indexOf(a.kind) - Object.keys(DOC_KINDS).indexOf(b.kind) || a.title.localeCompare(b.title));
+  const d = docView && list.find(x => x.id === docView);
+  if (d) {                                           // ── one document, full size
+    const mine = d.owner === me.id;
+    $('#docsSub').textContent = `${DOC_KINDS[d.kind][0]} · ${docWho(d)}${d.private ? ' · only you can see this' : ' · shared with the trip'}`;
+    box.innerHTML = `<div class="bkone"><button class="link" id="docBack">← All documents</button>
+      <h3 class="dtitle2">${DOC_KINDS[d.kind][1]} ${esc(d.title)}</h3>${docExpiry(d, t)}
+      ${d.notes ? `<p class="bknotes">${esc(d.notes)}</p>` : ''}
+      <div class="bkfiles">${d.files.length ? d.files.map((f, k) => /pdf/i.test(f.type)
+        ? `<div class="bkpdf"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.note}</svg><span>${esc(f.name || 'Document.pdf')}</span><a class="primary btnlink" target="_blank" rel="noopener" data-open="${esc(f.path)}">Open PDF</a></div>`
+        : `<img alt="${esc(d.title)}, page ${k + 1}" data-img="${esc(f.path)}" class="docimg">`).join('') : '<p class="tag">No pages added yet.</p>'}</div>
+      <p class="tag" style="white-space:normal">${navigator.onLine ? 'Saved on this device, so it opens without a connection.' : 'You’re offline. This is the copy saved on this device.'} Tap a page to zoom.</p>
+      ${mine ? `<div class="acts"><button class="ghost" id="docEdit">Edit</button></div>` : `<p class="tag">Added by ${esc(personName(d.owner))}</p>`}</div>`;
+    $('#docBack').onclick = () => { docView = null; renderDocs(); };
+    const ed = $('#docEdit'); if (ed) ed.onclick = () => openDocForm(d);
+    const urls = await docLocal(d.files.map(f => f.path));
+    if (!navigator.onLine && d.files.some(f => !urls[f.path])) toast('Some pages weren’t downloaded before you went offline');
+    box.querySelectorAll('[data-img]').forEach(img => { img.src = urls[img.dataset.img] || ''; img.onclick = () => img.classList.toggle('zoom'); });
+    box.querySelectorAll('[data-open]').forEach(a => { a.href = urls[a.dataset.open] || '#'; });
+    return;
+  }
+  docView = null;
+  const mineN = list.filter(x => x.owner === me.id && x.private).length;
+  $('#docsSub').textContent = list.length ? `${list.length} document${list.length == 1 ? '' : 's'} · saved on this device for offline use` : 'Passports, visas, insurance… saved for offline use';
+  const groups = [...new Set(list.map(docWho))];
+  box.innerHTML = list.length ? groups.map(g => `<h3 class="dgroup">${esc(g)}</h3><div class="docgrid">${list.filter(x => docWho(x) === g).map(x => `<button class="doccard" data-doc="${esc(x.id)}">
+      <span class="dic" aria-hidden="true">${DOC_KINDS[x.kind][1]}</span>
+      <span class="dtx"><b>${esc(x.title)}</b><em>${DOC_KINDS[x.kind][0]} · ${x.files.length} page${x.files.length == 1 ? '' : 's'}</em>${docExpiry(x, t)}</span>
+      ${x.private ? '<span class="dlock" title="Only you can see this" aria-label="Private">🔒</span>' : ''}</button>`).join('')}</div>`).join('')
+      + `<p class="tag" style="white-space:normal;margin-top:14px">🔒 documents are only visible to the person who added them. Everything here is downloaded to this device so it opens offline, and removed from it when you sign out.</p>`
+    : `<div class="empty"><strong>Keep your travel documents handy</strong>Snap your passport, ESTA/ETA, insurance and anything else you might need at the border. They’re saved on your phone so they open with no signal.${mineN ? '' : ''}<div class="acts" style="justify-content:center;margin-top:14px"><button class="primary" id="docFirst">+ Add a document</button></div></div>`;
+  box.querySelectorAll('[data-doc]').forEach(b => b.onclick = () => { docView = b.dataset.doc; renderDocs(); });
+  const fst = $('#docFirst'); if (fst) fst.onclick = () => openDocForm(null);
+}
+$('#docAdd').onclick = () => openDocForm(null);
+function openDocForm(d) {
+  const t = cur(), f = $('#docForm'); docEditing = d; docFiles = d ? [...d.files] : []; docNew = [];
+  $('#docH').textContent = d ? 'Edit document' : 'Add a document';
+  f.kind.innerHTML = Object.entries(DOC_KINDS).map(([k, [l, e]]) => `<option value="${k}">${e} ${l}</option>`).join('');
+  const names = [...new Set([(me.name || '').split(' ')[0] || 'Me', ...passengers(t).map(x => (x.name || x.email.split('@')[0]).split(' ')[0])])].filter(Boolean);
+  f.person.innerHTML = names.map((n, k) => `<option value="${k === 0 ? '' : esc(n)}">${k === 0 ? `${esc(n)} (me)` : esc(n)}</option>`).join('') + '<option value="Everyone">Everyone / group</option>';
+  f.kind.value = d?.kind || 'passport'; f.person.value = d?.person || ''; f.title.value = d?.title || ''; f.expires.value = d?.expires || ''; f.notes.value = d?.notes || ''; f.ref.value = '';
+  const priv = d ? d.private : true; f.vis.value = priv ? 'private' : 'trip'; f.querySelectorAll('.pm2').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
+  f.title.dataset.auto = d ? '' : '1'; if (!d) autoDocTitle();
+  $('#delDoc').hidden = !d; renderDocFiles(); openSheet('#docScrim');
+}
+function autoDocTitle() { const f = $('#docForm'); if (f.title.dataset.auto !== '1') return; const who = f.person.value || (me.name || '').split(' ')[0]; const k = DOC_KINDS[f.kind.value][0].split(' / ')[0].split(' or ')[0]; f.title.value = who && who !== 'Everyone' ? `${who}’s ${k.toLowerCase()}` : k; }
+$('#docForm').kind.onchange = () => { autoDocTitle(); const f = $('#docForm'); if (!docEditing) { f.vis.value = ['passport', 'id', 'visa', 'health'].includes(f.kind.value) ? 'private' : 'trip'; f.querySelectorAll('.pm2').forEach(l => l.classList.toggle('on', l.querySelector('input').checked)); } };
+$('#docForm').person.onchange = autoDocTitle;
+$('#docForm').title.oninput = e => { e.target.dataset.auto = ''; };
+$('#docForm').querySelectorAll('[name=vis]').forEach(r => r.onchange = () => $('#docForm').querySelectorAll('.pm2').forEach(l => l.classList.toggle('on', l.querySelector('input').checked)));
+function renderDocFiles() {
+  $('#docFileList').innerHTML = [...docFiles.map((f, k) => `<div class="bfile"><span>${/pdf/i.test(f.type) ? 'PDF' : 'Photo'} · ${esc(f.name || 'page ' + (k + 1))}</span><button type="button" class="ghost sm" data-rmf="${k}">Remove</button></div>`),
+    ...docNew.map((f, k) => `<div class="bfile new"><span>${/pdf/i.test(f.type) ? 'PDF' : 'Photo'} · ${esc(f.name || 'Camera photo')} <em>(uploads when you save)</em></span><button type="button" class="ghost sm" data-rmn="${k}">Remove</button></div>`)].join('') || '<p class="tag" style="margin:0">No pages yet. Add the photo page, or both sides of a card.</p>';
+  $('#docFileList').querySelectorAll('[data-rmf]').forEach(x => x.onclick = () => { docFiles.splice(+x.dataset.rmf, 1); renderDocFiles(); });
+  $('#docFileList').querySelectorAll('[data-rmn]').forEach(x => x.onclick = () => { docNew.splice(+x.dataset.rmn, 1); renderDocFiles(); });
+}
+for (const id of ['#docFileIn', '#docCamIn']) $(id).onchange = e => {
+  for (const f of e.target.files) { if (!/^image\/|pdf$/i.test(f.type)) { toast(f.name + ' isn’t a photo or PDF'); continue; } if (f.size > 20e6) { toast(f.name + ' is over 20 MB'); continue; } docNew.push(f); }
+  e.target.value = ''; renderDocFiles();
+};
+$('#docForm').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, t = cur(), was = docEditing;
+  const ref = f.ref.value.trim(), notes = [ref ? `Ref: ${ref}` : '', f.notes.value.trim()].filter(Boolean).join('\n');
+  const row = { trip_id: t.id, kind: f.kind.value, title: f.title.value.trim(), person: f.person.value || null, expires: f.expires.value || null, notes: notes || null, private: f.vis.value === 'private' };
+  if (!row.title) return;
+  if (!docFiles.length && !docNew.length) return toast('Add a photo or PDF of the document');
+  const btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = docNew.length ? 'Uploading…' : 'Saving…';
+  try {
+    const id = was?.id || uuid();
+    if (!was) { const r = await sb.from('trip_docs').insert({ id, ...row, owner: me.id, files: [] }); if (r.error) throw r.error; }
+    const files = [...docFiles];
+    for (const file of docNew) {
+      const pdf = /pdf$/i.test(file.type), blob = pdf ? file : (file.size > 2.5e6 ? await shrinkImage(file, 2600) : file);   // keep text readable
+      const ext = pdf ? 'pdf' : blob.type === 'image/jpeg' ? 'jpg' : ((file.name || 'x.jpg').split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const path = `${t.id}/${id}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.${ext}`;
+      const up = await sb.storage.from('docs').upload(path, blob, { contentType: pdf ? 'application/pdf' : blob.type || 'image/jpeg' });
+      if (up.error) throw up.error;
+      files.push({ path, name: (file.name || 'Camera photo').slice(0, 80), type: pdf ? 'application/pdf' : 'image' });
+    }
+    const gone = (was?.files || []).filter(x => !files.some(y => y.path === x.path)).map(x => x.path);
+    const { error } = await sb.from('trip_docs').update({ ...row, files }).eq('id', id);
+    if (error) throw error;
+    if (gone.length) sb.storage.from('docs').remove(gone);
+    const saved = docRow({ id, ...row, owner: was?.owner || me.id, files, created_at: was?.created || new Date().toISOString() });
+    docs = [...docs.filter(x => x.id !== id), saved];             // show it now; the full refresh follows
+    closeSheets(); toast(was ? 'Document saved' : 'Document added and saved for offline'); docView = id; reload(); cacheDocs();
+    if ($('#docsOv').hidden) openDocs(id); else renderDocs();
+  } catch (err) { fail(err); } finally { btn.disabled = false; btn.textContent = 'Save'; }
+};
+$('#delDoc').onclick = async () => {
+  const d = docEditing, btn = $('#delDoc'); if (!d) return;
+  if (btn.dataset.sure !== '1') { btn.dataset.sure = '1'; btn.textContent = 'Tap again to delete'; setTimeout(() => { btn.dataset.sure = ''; btn.textContent = 'Delete'; }, 4000); return; }
+  btn.dataset.sure = ''; btn.textContent = 'Delete'; closeSheets();
+  const { error } = await sb.from('trip_docs').delete().eq('id', d.id);
+  if (error) return fail(error);
+  if (d.files.length) sb.storage.from('docs').remove(d.files.map(x => x.path));
+  docs = docs.filter(x => x.id !== d.id); docView = null; toast('Document deleted'); render(); cacheDocs();
+};
 $('#netPill').onclick = () => { openSheet('#netScrim'); renderNet(); };
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 
@@ -302,7 +443,7 @@ const fail = err => { console.error(err); toast(isNetErr(err) || !navigator.onLi
 // ── Data ───────────────────────────────────────────────────────────
 async function load() {
   if (forced && useCache()) return;
-  const T = ['trips', 'items', 'trip_members', 'profiles', 'bookings', 'trip_photos', 'album_seen', 'trip_lists', 'trip_list_checks', 'trip_polls', 'trip_poll_options', 'trip_poll_votes'];
+  const T = ['trips', 'items', 'trip_members', 'profiles', 'bookings', 'trip_photos', 'album_seen', 'trip_lists', 'trip_list_checks', 'trip_polls', 'trip_poll_options', 'trip_poll_votes', 'trip_docs'];
   const rs = await Promise.all(T.map(t => sb.from(t).select('*')));
   const err = rs.slice(0, 4).find(r => r.error)?.error;
   if (err) {
@@ -312,7 +453,7 @@ async function load() {
     return;
   }
   const fresh = {}; T.forEach((t, k) => { fresh[t] = rs[k].error ? null : rs[k].data; });
-  listsReady = !!fresh.trip_lists && !!fresh.trip_list_checks; bookingsReady = !!fresh.bookings; pollsReady = !!fresh.trip_polls && !!fresh.trip_poll_votes; albumReady = !!fresh.trip_photos; seenDb = !!fresh.album_seen;
+  listsReady = !!fresh.trip_lists && !!fresh.trip_list_checks; bookingsReady = !!fresh.bookings; pollsReady = !!fresh.trip_polls && !!fresh.trip_poll_votes; docsReady = !!fresh.trip_docs; albumReady = !!fresh.trip_photos; seenDb = !!fresh.album_seen;
   for (const t of T) fresh[t] = fresh[t] || [];
   raw = fresh;
   for (const o of outbox) applyLocal(o.table, o.steps);          // keep changes that haven't synced yet
@@ -320,19 +461,19 @@ async function load() {
   savedAt = Date.now(); writeCache();
   applyRaw(true);
   if (outbox.length) flush();
-  cacheTickets();
+  cacheTickets(); cacheDocs();
 }
 function useCache() {
   const c = readCache(); if (!c?.raw) return false;
   raw = c.raw; savedAt = c.savedAt; offline = true;
-  bookingsReady = true; albumReady = true; listsReady = true; pollsReady = !!raw.trip_polls;
+  bookingsReady = true; albumReady = true; listsReady = true; pollsReady = !!raw.trip_polls; docsReady = !!raw.trip_docs;
   for (const o of outbox) applyLocal(o.table, o.steps);
   applyRaw(false); return true;
 }
 function applyRaw(announce) {
   const before = new Set(album.map(p => p.id)), firstLoad = !albumLoaded;
   trips = raw.trips.map(tripRow); items = raw.items.map(itemRow); members = raw.trip_members; profiles = raw.profiles;
-  bookings = raw.bookings.map(bookRow); album = raw.trip_photos; albumLoaded = true; lists = raw.trip_lists || []; listChecks = raw.trip_list_checks || []; polls = raw.trip_polls || []; pollOpts = raw.trip_poll_options || []; votes = raw.trip_poll_votes || [];
+  bookings = raw.bookings.map(bookRow); album = raw.trip_photos; albumLoaded = true; lists = raw.trip_lists || []; listChecks = raw.trip_list_checks || []; polls = raw.trip_polls || []; pollOpts = raw.trip_poll_options || []; votes = raw.trip_poll_votes || []; docs = (raw.trip_docs || []).map(docRow);
   for (const r of raw.album_seen) if (String(r.seen_at) > (albumSeen[r.trip_id] || '')) albumSeen[r.trip_id] = r.seen_at;
   if (announce && !firstLoad) announcePhotos(album.filter(p => !before.has(p.id) && p.user_id !== me.id));
   loaded = true; render(); netBar(); runDeepOpen();
@@ -344,7 +485,7 @@ function subscribe() {
   if (forced) return;
   if (channel) sb.removeChannel(channel);
   channel = sb.channel('waypoint-sync');
-  for (const table of ['trips','items','trip_members','profiles','bookings','trip_photos','album_seen','trip_lists','trip_list_checks','trip_polls','trip_poll_options','trip_poll_votes'])
+  for (const table of ['trips','items','trip_members','profiles','bookings','trip_photos','album_seen','trip_lists','trip_list_checks','trip_polls','trip_poll_options','trip_poll_votes','trip_docs'])
     channel.on('postgres_changes', { event:'*', schema:'public', table }, reload);
   channel.subscribe(status => {
     sync.textContent = status === 'SUBSCRIBED' ? 'Synced across your devices' : status === 'CLOSED' ? '' : 'Reconnecting…';
@@ -456,7 +597,7 @@ $('#acctForm').onsubmit = async e => {
   if (f.password.value) { const r = await sb.auth.updateUser({ password: f.password.value }); if (r.error) return toast('Password not changed: ' + r.error.message); }
   me.name = full_name; setAcct(); toast(f.password.value ? 'Name and password saved' : 'Saved'); reload();
 };
-$('#signOut').onclick = async () => { closeSheets(); await pushOff(true).catch(() => {}); await sb.auth.signOut(); };
+$('#signOut').onclick = async () => { closeSheets(); await pushOff(true).catch(() => {}); if ('caches' in window) await caches.delete(DOC_CACHE).catch(() => {}); await sb.auth.signOut(); };
 
 // ── Render ─────────────────────────────────────────────────────────
 function render() {
@@ -496,7 +637,7 @@ function render() {
   const shared = members.filter(m => m.trip_id === t.id).length;
   const role = isOwner(t) ? '' : `<span class="badge">${w ? 'Passenger · can edit' : 'Passenger · view only'}</span>`;
   const stat = (big, small, cls='') => `<div class="stat${cls}"><b>${esc(big)}</b><span>${esc(small)}</span></div>`;
-  const stats = stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat${unreadPhotos(t).length ? ' hasnew' : ''}" id="statAlbum" aria-label="Trip photo album${unreadPhotos(t).length ? ', ' + unreadPhotos(t).length + ' new' : ''}">${unreadPhotos(t).length ? `<i class="newbadge">${unreadPhotos(t).length} new</i>` : ''}<b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + (() => { const pk = lists.filter(x => x.trip_id === t.id && x.list === 'packing' && listFor(x, me.email)), dn = pk.filter(x => isTicked(x, me.email)).length; return `<button class="stat link-stat" id="statLists" aria-label="Packing and to-do lists"><b>${pk.length ? dn + '/' + pk.length : '0'}</b><span>packed <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>`; })() + (() => { const open = polls.filter(p => p.trip_id === t.id && !p.closed), todo = open.filter(p => !votes.some(v => v.poll_id === p.id && v.user_id === me.id)).length;
+  const stats = stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat${unreadPhotos(t).length ? ' hasnew' : ''}" id="statAlbum" aria-label="Trip photo album${unreadPhotos(t).length ? ', ' + unreadPhotos(t).length + ' new' : ''}">${unreadPhotos(t).length ? `<i class="newbadge">${unreadPhotos(t).length} new</i>` : ''}<b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statDocs" aria-label="Travel documents"><b>${docs.filter(d => d.trip === t.id).length}</b><span>documents <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + (() => { const pk = lists.filter(x => x.trip_id === t.id && x.list === 'packing' && listFor(x, me.email)), dn = pk.filter(x => isTicked(x, me.email)).length; return `<button class="stat link-stat" id="statLists" aria-label="Packing and to-do lists"><b>${pk.length ? dn + '/' + pk.length : '0'}</b><span>packed <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>`; })() + (() => { const open = polls.filter(p => p.trip_id === t.id && !p.closed), todo = open.filter(p => !votes.some(v => v.poll_id === p.id && v.user_id === me.id)).length;
     return `<button class="stat link-stat${todo ? ' hasnew' : ''}" id="statVotes" aria-label="Group votes${todo ? `, ${todo} waiting for your vote` : ''}">${todo ? `<i class="newbadge">Vote!</i>` : ''}<b>${open.length}</b><span>${open.length == 1 ? 'vote' : 'votes'} <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>`; })() + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
   const nDay = d => its.filter(i => i.day === d).length;
 
@@ -550,6 +691,8 @@ function render() {
   const ag = $('#arcGlobe'); if (ag) ag.onclick = openGlobe;
   const sp = $('#statPlans'); if (sp) sp.onclick = openPlans;
   const sb2 = $('#statBook'); if (sb2) sb2.onclick = () => openBookings();
+  const sd = $('#statDocs'); if (sd) sd.onclick = () => openDocs();
+  if (!$('#docsOv').hidden) renderDocs();
   const sa = $('#statAlbum'); if (sa) sa.onclick = openAlbum;
   const sl = $('#statLists'); if (sl) sl.onclick = () => openLists();
   const sv = $('#statVotes'); if (sv) sv.onclick = () => openPolls();
@@ -1073,7 +1216,7 @@ const SUGGEST = {
   todo: [['Before you go', ['Get a UK ETA (electronic travel authorisation) for everyone: gov.uk or the UK ETA app', 'Check passports are valid', 'Tell your bank and card companies you’re traveling', 'Set up an international phone plan or eSIM', 'Download Citymapper or TfL Go, and offline Google Maps for London', 'Add a contactless card to your phone wallet (it works as a Tube ticket)', 'Download all tickets in Waypoint (status button → Download everything now)']],
     ['Christmas logistics', ['Plan how to get to Westminster Abbey on Christmas Day (no Tube or buses)', 'Book a taxi for Christmas Day, or plan a walking route', 'Confirm Christmas Eve and Boxing Day opening hours']]] };
 function openLists(tab) { if (tab) listTab = tab; $('#listsOv').hidden = false; document.body.classList.add('ovopen'); renderLists(); }
-function closeLists() { $('#listsOv').hidden = true; if ($('#plansOv').hidden && $('#bookOv').hidden && $('#albumOv').hidden && $('#pollsOv').hidden) document.body.classList.remove('ovopen'); }
+function closeLists() { $('#listsOv').hidden = true; if ($('#plansOv').hidden && $('#bookOv').hidden && $('#albumOv').hidden && $('#pollsOv').hidden && $('#docsOv').hidden) document.body.classList.remove('ovopen'); }
 $('#listsOv').addEventListener('click', e => { if (e.target.id === 'listsOv' || e.target.closest('[data-closels]')) closeLists(); });
 function renderLists() {
   const t = cur(); if (!t) return closeLists();
@@ -1226,7 +1369,7 @@ function openSheet(id) { $(id).classList.add('open'); setTimeout(() => $(id).que
 function closeSheets() { document.querySelectorAll('.scrim').forEach(s => s.classList.remove('open')); }
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = closeSheets);
 document.querySelectorAll('.scrim').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
-document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#lightbox').hidden) closeLight(); else if (!$('#albumOv').hidden) closeAlbum(); else if (!$('#globeOv').hidden) closeGlobe(); else if (!$('#pollsOv').hidden) closePolls(); else if (!$('#listsOv').hidden) closeLists(); else if (!$('#bookOv').hidden) closeBookings(); else if (!$('#plansOv').hidden) closePlans(); });
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (document.querySelector('.scrim.open')) closeSheets(); else if (!$('#lightbox').hidden) closeLight(); else if (!$('#albumOv').hidden) closeAlbum(); else if (!$('#globeOv').hidden) closeGlobe(); else if (!$('#docsOv').hidden) closeDocs(); else if (!$('#pollsOv').hidden) closePolls(); else if (!$('#listsOv').hidden) closeLists(); else if (!$('#bookOv').hidden) closeBookings(); else if (!$('#plansOv').hidden) closePlans(); });
 
 // ── Photos (Supabase Storage bucket "photos": <trip id>/<plan id>-<random>.jpg) ──
 const photoUrl = p => p && /^[0-9a-f-]{36}\/[\w.-]+$/i.test(p) ? sb.storage.from('photos').getPublicUrl(p).data.publicUrl : '';

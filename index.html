@@ -47,6 +47,29 @@
   <div class="bkbody" id="bookBody"></div>
 </div></div>
 
+<div class="ovl" id="docsOv" hidden role="dialog" aria-modal="true" aria-labelledby="docsOvH"><div class="ovin bkov docsov">
+  <div class="ovhead"><div><h2 id="docsOvH">Travel documents</h2><p id="docsSub" class="dtitle"></p></div><div class="acts" style="margin:0"><button class="primary" type="button" id="docAdd" hidden>+ Add<span class="lbl"> document</span></button><button class="ghost" type="button" data-closedoc>Close</button></div></div>
+  <div class="bkbody" id="docsBody"></div>
+</div></div>
+
+<div class="scrim" id="docScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="docH">
+  <h2 id="docH">Add a document</h2>
+  <form class="f" id="docForm">
+    <div class="row"><label>Type<select name="kind"></select></label><label>Whose is it?<select name="person"></select></label></div>
+    <label>Name<input name="title" required maxlength="100" placeholder="e.g. Reid’s passport"></label>
+    <div class="row"><label><span>Expires <span class="opt">(optional)</span></span><input type="date" name="expires"></label><label><span>Number or reference <span class="opt">(optional)</span></span><input name="ref" maxlength="60" autocomplete="off" placeholder="e.g. last 4 digits only"></label></div>
+    <label>Notes<textarea name="notes" maxlength="1000" placeholder="e.g. Keep the paper copy in the blue folder"></textarea></label>
+    <fieldset class="docvis"><legend>Who can see it?</legend>
+      <label class="pm2"><input type="radio" name="vis" value="private"><b>Only me</b><span>Best for passports and IDs</span></label>
+      <label class="pm2"><input type="radio" name="vis" value="trip"><b>Everyone on the trip</b><span>Insurance, group bookings, copies to share</span></label>
+    </fieldset>
+    <div class="bkfilesbox"><b>Pages</b><div id="docFileList"></div>
+      <div class="docadd"><label class="ghost btnlink" style="cursor:pointer"><svg viewBox="0 0 24 24" aria-hidden="true" style="width:18px;height:18px"><path d="M4 8h3l2-3h6l2 3h3v11H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/></svg>&nbsp;Take a photo<input type="file" id="docCamIn" accept="image/*" capture="environment" hidden></label>
+        <label class="ghost btnlink" style="cursor:pointer"><svg viewBox="0 0 24 24" aria-hidden="true" style="width:18px;height:18px"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>&nbsp;Upload photo or PDF<input type="file" id="docFileIn" accept="image/*,application/pdf" multiple hidden></label></div></div>
+    <div class="acts"><button class="primary" type="submit">Save</button><button class="ghost" type="button" data-close>Cancel</button><button class="danger" type="button" id="delDoc" hidden>Delete</button></div>
+  </form>
+</div></div>
+
 <div class="scrim" id="bookScrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="bookH">
   <h2 id="bookH">Add a booking</h2>
   <form class="f" id="bookForm">
