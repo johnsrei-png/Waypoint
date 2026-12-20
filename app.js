@@ -113,7 +113,7 @@ async function sendSteps(table, steps) {
 }
 function queueWrite(table, steps) {
   const ins = steps.find(([m]) => m === 'insert');
-  if (ins && ['items', 'trips', 'bookings', 'trip_lists', 'trip_polls', 'trip_poll_options', 'trip_docs'].includes(table)) {       // give new rows their id now, so later edits can find them
+  if (ins && ['items', 'trips', 'bookings', 'trip_lists', 'trip_polls', 'trip_poll_options', 'trip_docs', 'trip_photo_folders'].includes(table)) {       // give new rows their id now, so later edits can find them
     const rows = Array.isArray(ins[1][0]) ? ins[1][0] : [ins[1][0]];
     for (const r of rows) if (!r.id) r.id = crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const v = Math.random() * 16 | 0; return (c === 'x' ? v : (v & 3 | 8)).toString(16); });
   }
@@ -421,6 +421,8 @@ const itemToRow = i => ({ trip_id:i.trip, type:i.type, title:i.title, day:i.day|
 const cur = () => trips.find(t => t.id === curId) || null;
 const isOwner = t => !!t && t.owner === me?.id;
 const canEdit = t => !!t && (isOwner(t) || members.some(m => m.trip_id === t.id && m.email === me?.email && m.role === 'editor'));
+// can tick plans off as done: editors, plus passengers given "Can check off"
+const canCheck = t => canEdit(t) || (!!t && members.some(m => m.trip_id === t.id && m.email === me?.email && m.role === 'checker'));
 const byTime = (a, b) => (a.start||'99') < (b.start||'99') ? -1 : (a.start||'99') > (b.start||'99') ? 1 : String(a.created).localeCompare(String(b.created));
 const byPos = (a, b) => ((a.pos ?? 1e9) - (b.pos ?? 1e9)) || byTime(a, b);
 const dayList = (day, exceptId) => items.filter(i => i.trip === curId && (i.day||'') === (day||'') && i.id !== exceptId).sort(byPos);
@@ -443,7 +445,7 @@ const fail = err => { console.error(err); toast(isNetErr(err) || !navigator.onLi
 // ── Data ───────────────────────────────────────────────────────────
 async function load() {
   if (forced && useCache()) return;
-  const T = ['trips', 'items', 'trip_members', 'profiles', 'bookings', 'trip_photos', 'album_seen', 'trip_lists', 'trip_list_checks', 'trip_polls', 'trip_poll_options', 'trip_poll_votes', 'trip_docs'];
+  const T = ['trips', 'items', 'trip_members', 'profiles', 'bookings', 'trip_photos', 'album_seen', 'trip_lists', 'trip_list_checks', 'trip_polls', 'trip_poll_options', 'trip_poll_votes', 'trip_docs', 'trip_photo_folders'];
   const rs = await Promise.all(T.map(t => sb.from(t).select('*')));
   const err = rs.slice(0, 4).find(r => r.error)?.error;
   if (err) {
@@ -473,7 +475,7 @@ function useCache() {
 function applyRaw(announce) {
   const before = new Set(album.map(p => p.id)), firstLoad = !albumLoaded;
   trips = raw.trips.map(tripRow); items = raw.items.map(itemRow); members = raw.trip_members; profiles = raw.profiles;
-  bookings = raw.bookings.map(bookRow); album = raw.trip_photos; albumLoaded = true; lists = raw.trip_lists || []; listChecks = raw.trip_list_checks || []; polls = raw.trip_polls || []; pollOpts = raw.trip_poll_options || []; votes = raw.trip_poll_votes || []; docs = (raw.trip_docs || []).map(docRow);
+  bookings = raw.bookings.map(bookRow); album = raw.trip_photos; albumLoaded = true; lists = raw.trip_lists || []; listChecks = raw.trip_list_checks || []; polls = raw.trip_polls || []; pollOpts = raw.trip_poll_options || []; votes = raw.trip_poll_votes || []; docs = (raw.trip_docs || []).map(docRow); folders = raw.trip_photo_folders || [];
   for (const r of raw.album_seen) if (String(r.seen_at) > (albumSeen[r.trip_id] || '')) albumSeen[r.trip_id] = r.seen_at;
   if (announce && !firstLoad) announcePhotos(album.filter(p => !before.has(p.id) && p.user_id !== me.id));
   loaded = true; render(); netBar(); runDeepOpen();
@@ -485,7 +487,7 @@ function subscribe() {
   if (forced) return;
   if (channel) sb.removeChannel(channel);
   channel = sb.channel('waypoint-sync');
-  for (const table of ['trips','items','trip_members','profiles','bookings','trip_photos','album_seen','trip_lists','trip_list_checks','trip_polls','trip_poll_options','trip_poll_votes','trip_docs'])
+  for (const table of ['trips','items','trip_members','profiles','bookings','trip_photos','album_seen','trip_lists','trip_list_checks','trip_polls','trip_poll_options','trip_poll_votes','trip_docs','trip_photo_folders'])
     channel.on('postgres_changes', { event:'*', schema:'public', table }, reload);
   channel.subscribe(status => {
     sync.textContent = status === 'SUBSCRIBED' ? 'Synced across your devices' : status === 'CLOSED' ? '' : 'Reconnecting…';
@@ -635,7 +637,7 @@ function render() {
   const cost = its.reduce((s, i) => s + (parseFloat(i.cost) || 0), 0);
   const sched = its.filter(i => i.day).length, ideas = its.filter(i => !i.day).length;
   const shared = members.filter(m => m.trip_id === t.id).length;
-  const role = isOwner(t) ? '' : `<span class="badge">${w ? 'Passenger · can edit' : 'Passenger · view only'}</span>`;
+  const role = isOwner(t) ? '' : `<span class="badge">${w ? 'Passenger · can edit' : canCheck(t) ? 'Passenger · can check off' : 'Passenger · view only'}</span>`;
   const stat = (big, small, cls='') => `<div class="stat${cls}"><b>${esc(big)}</b><span>${esc(small)}</span></div>`;
   const stats = stat(days.length, 'days') + `<button class="stat link-stat" id="statPlans" aria-label="See all ${sched} plans"><b>${sched}</b><span>plans <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat${unreadPhotos(t).length ? ' hasnew' : ''}" id="statAlbum" aria-label="Trip photo album${unreadPhotos(t).length ? ', ' + unreadPhotos(t).length + ' new' : ''}">${unreadPhotos(t).length ? `<i class="newbadge">${unreadPhotos(t).length} new</i>` : ''}<b>${album.filter(p => p.trip_id === t.id).length}</b><span>photos <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statBook" aria-label="Bookings and tickets"><b>${bookings.filter(b => b.trip === t.id).length}</b><span>bookings <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + `<button class="stat link-stat" id="statDocs" aria-label="Travel documents"><b>${docs.filter(d => d.trip === t.id).length}</b><span>documents <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>` + (() => { const pk = lists.filter(x => x.trip_id === t.id && x.list === 'packing' && listFor(x, me.email)), dn = pk.filter(x => isTicked(x, me.email)).length; return `<button class="stat link-stat" id="statLists" aria-label="Packing and to-do lists"><b>${pk.length ? dn + '/' + pk.length : '0'}</b><span>packed <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>`; })() + (() => { const open = polls.filter(p => p.trip_id === t.id && !p.closed), todo = open.filter(p => !votes.some(v => v.poll_id === p.id && v.user_id === me.id)).length;
     return `<button class="stat link-stat${todo ? ' hasnew' : ''}" id="statVotes" aria-label="Group votes${todo ? `, ${todo} waiting for your vote` : ''}">${todo ? `<i class="newbadge">Vote!</i>` : ''}<b>${open.length}</b><span>${open.length == 1 ? 'vote' : 'votes'} <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>`; })() + stat(ideas, ideas == 1 ? 'idea' : 'ideas') + (cost ? stat(money(cost, t.cur), 'estimated') : '');
@@ -1159,7 +1161,7 @@ function todayView(t, days, its, w) {
   const tix = bookings.filter(b => b.trip === t.id && b.day === d);
   const tomorrow = days[days.indexOf(d) + 1], tmFirst = tomorrow && its.filter(i => i.day === tomorrow).sort(byPos)[0];
   const holiday = HOLIDAYS[d.slice(5)];
-  const rest = l.map(i => `<div class="tdrow${i.done ? ' done' : ''}${next && i.id === next.id ? ' nx' : ''}" style="${tcol(i.type)}"><button class="pchk" data-chk="${esc(i.id)}" aria-label="${i.done ? 'Mark not done' : 'Mark done'}: ${esc(i.title)}"${w ? '' : ' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="tdmain" data-id="${esc(i.id)}"><span class="pt">${i.start ? esc(t12(i.start)) : ''}</span><span class="pi">${svg(i.type)}</span><span class="pn">${payBadge(i)}${esc(i.title)}</span></button></div>`).join('');
+  const rest = l.map(i => `<div class="tdrow${i.done ? ' done' : ''}${next && i.id === next.id ? ' nx' : ''}" style="${tcol(i.type)}"><button class="pchk" data-chk="${esc(i.id)}" aria-label="${i.done ? 'Mark not done' : 'Mark done'}: ${esc(i.title)}"${canCheck(t) ? '' : ' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="tdmain" data-id="${esc(i.id)}"><span class="pt">${i.start ? esc(t12(i.start)) : ''}</span><span class="pi">${svg(i.type)}</span><span class="pn">${payBadge(i)}${esc(i.title)}</span></button></div>`).join('');
   return `<div class="tdwrap">
     <section class="tdhero">
       <p class="tdk">${preview ? `Preview · your trip starts in ${Math.round((parse(t.start) - parse(td)) / 864e5)} days` : `${greet}, ${esc((me.name || '').split(' ')[0])}`}</p>
@@ -1455,6 +1457,7 @@ async function setPay(it, v, pp) {
   toast(v ? `${it.title}: ${payText(it)}` : `${it.title}: cleared`, () => setPay(it, was, wasPP));
 }
 async function toggleDone(it) {
+  if (!canCheck(trips.find(x => x.id === it.trip))) return toast('Ask the organizer for “Can check off” access to tick plans off');
   const was = it.done; it.done = !was; render(); if (!$('#plansOv').hidden) renderPlans();
   const { error } = await sb.from('items').update({ done: it.done }).eq('id', it.id);
   if (error) { it.done = was; render(); return fail(error); }
@@ -1595,6 +1598,7 @@ $('#delBook').onclick = async () => {
 
 // ── Trip album: everyone on the trip adds photos; each shows who took it ──
 // private bucket "album": <trip id>/<user id>/<photo>.jpg (+ _t.jpg thumbnail)
+let folders = [], albumFolder = 'all', albumSel = null;   // albumSel: a Set while picking photos to move
 let album = [], albumReady = false, albumLoaded = false, albumSeen = {}, seenDb = false, albumNewIds = new Set(), albumWho = 'all', lightIdx = -1, lightList = [], slideTimer = null;
 const pkey = uid => (profById(uid)?.email || (uid === me?.id ? me.email : '') || uid).toLowerCase();
 const personName = uid => profById(uid)?.full_name || (uid === me?.id ? me.name : '') || 'A passenger';
@@ -1639,7 +1643,7 @@ function announcePhotos(fresh) {
   }
 }
 function openAlbum() { const t = cur(); albumNewIds = new Set(unreadPhotos(t).map(p => p.id)); $('#albumOv').hidden = false; document.body.classList.add('ovopen'); renderAlbum(); markAlbumSeen(t); }
-function closeAlbum() { stopSlides(); $('#albumOv').hidden = true; if ($('#plansOv').hidden && $('#bookOv').hidden) document.body.classList.remove('ovopen'); }
+function closeAlbum() { albumSel = null; stopSlides(); $('#albumOv').hidden = true; if ($('#plansOv').hidden && $('#bookOv').hidden) document.body.classList.remove('ovopen'); }
 $('#albumOv').addEventListener('click', e => { if (e.target.id === 'albumOv' || e.target.closest('[data-closeal]')) closeAlbum(); });
 function albumFor(t) {
   return album.filter(p => p.trip_id === t.id).sort((a, b) => String(a.taken_at || a.created_at).localeCompare(String(b.taken_at || b.created_at)));
@@ -1651,18 +1655,47 @@ async function renderAlbum() {
   if (!albumReady) { $('#albumSub').textContent = ''; box.innerHTML = `<div class="empty"><strong>One setup step left</strong>Run <code>supabase/07-album.sql</code> in Supabase’s SQL Editor, then reload.</div>`; return; }
   const people = [...new Set(all.map(p => p.user_id))];
   if (albumWho !== 'all' && !people.includes(albumWho)) albumWho = 'all';
-  const list = albumWho === 'all' ? all : all.filter(p => p.user_id === albumWho);
+  const fs = folders.filter(f => f.trip_id === t.id).sort((a, b) => a.name.localeCompare(b.name));
+  if (albumFolder !== 'all' && albumFolder !== 'none' && !fs.some(f => f.id === albumFolder)) albumFolder = 'all';
+  const inFolder = p => albumFolder === 'all' || (albumFolder === 'none' ? !p.folder_id || !fs.some(f => f.id === p.folder_id) : p.folder_id === albumFolder);
+  const list = (albumWho === 'all' ? all : all.filter(p => p.user_id === albumWho)).filter(inFolder);
   lightList = list;
   $('#albumSub').textContent = `${t.name} · ${all.length} photo${all.length == 1 ? '' : 's'} from ${people.length || 0} ${people.length == 1 ? 'person' : 'people'}`;
   const chips = people.length > 1 || albumWho !== 'all' ? `<div class="afilter"><button class="mchip${albumWho === 'all' ? ' on' : ''}" data-who="all">Everyone</button>${people.map(u => `<button class="mchip who${albumWho === u ? ' on' : ''}" data-who="${esc(u)}">${avatar(personName(u), pkey(u), ' sm')}${esc(personName(u).split(' ')[0])} <span>${all.filter(p => p.user_id === u).length}</span></button>`).join('')}</div>` : '';
   const days = daysOf(t), groups = {};
   for (const [k, p] of list.entries()) { const d = p.day && (days.includes(p.day) ? p.day : 'other') || 'other'; (groups[d] = groups[d] || []).push([k, p]); }
   const order = [...days.filter(d => groups[d]), ...(groups.other ? ['other'] : [])];
-  box.innerHTML = chips + (list.length ? order.map(d => `<section class="aday"><h3>${d === 'other' ? 'Before & after the trip' : `${fmt(d, {weekday:'long', month:'long', day:'numeric'})}${t.titles?.[d] ? ` <span>${esc(t.titles[d])}</span>` : ''}`}<em>${groups[d].length}</em></h3>
+  const fcount = id => all.filter(p => id === 'none' ? !p.folder_id || !fs.some(f => f.id === p.folder_id) : p.folder_id === id).length;
+  const cur_f = fs.find(f => f.id === albumFolder);
+  const fbar = `<div class="afolders" role="group" aria-label="Folders">
+      <button class="afold${albumFolder === 'all' ? ' on' : ''}" data-fold="all"><span class="fic" aria-hidden="true">🖼️</span>All photos <em>${all.length}</em></button>
+      ${fs.map(f => `<button class="afold${albumFolder === f.id ? ' on' : ''}" data-fold="${esc(f.id)}"><span class="fic" aria-hidden="true">📁</span>${esc(f.name)} <em>${fcount(f.id)}</em></button>`).join('')}
+      ${fs.length ? `<button class="afold${albumFolder === 'none' ? ' on' : ''}" data-fold="none"><span class="fic" aria-hidden="true">🗂️</span>Not in a folder <em>${fcount('none')}</em></button>` : ''}
+      <button class="afold add" id="fNew"><span class="fic" aria-hidden="true">＋</span>New folder</button>
+    </div>
+    ${cur_f ? `<div class="afhead"><b>📁 ${esc(cur_f.name)}</b><span><button class="link" id="fRename">Rename</button> · <button class="link danger" id="fDelete">Delete folder</button></span></div>` : ''}
+    ${all.length ? `<div class="aselbar">${albumSel ? `<b>${albumSel.size} selected</b><button class="primary sm" id="selMove"${albumSel.size ? '' : ' disabled'}>Move to folder…</button><button class="ghost sm" id="selAll">Select all</button><button class="ghost sm" id="selDone">Cancel</button>`
+      : `<button class="ghost sm" id="selStart">Select photos</button><span class="tag">to put them in a folder${albumFolder !== 'all' && albumFolder !== 'none' ? ' · photos you add now go into this folder' : ''}</span>`}</div>` : ''}`;
+  box.innerHTML = chips + fbar + (list.length ? order.map(d => `<section class="aday"><h3>${d === 'other' ? 'Before & after the trip' : `${fmt(d, {weekday:'long', month:'long', day:'numeric'})}${t.titles?.[d] ? ` <span>${esc(t.titles[d])}</span>` : ''}`}<em>${groups[d].length}</em></h3>
       <div class="agrid">${groups[d].map(([k, p]) => `<button class="aph${albumNewIds.has(p.id) ? ' isnew' : ''}" data-k="${k}" aria-label="Photo by ${esc(personName(p.user_id))}"><span class="aimg" data-th="${esc(p.thumb || p.path)}"></span>${albumNewIds.has(p.id) ? '<span class="newtag">New</span>' : ''}${avatar(personName(p.user_id), pkey(p.user_id), ' sm by')}${p.caption ? `<span class="acap">${esc(p.caption)}</span>` : ''}</button>`).join('')}</div></section>`).join('')
+    : all.length ? `<div class="empty"><strong>Nothing here yet</strong>${cur_f ? `Tap <b>Select photos</b> under <b>All photos</b> to move some into “${esc(cur_f.name)}”, or add new ones while this folder is open.` : 'No photos match.'}</div>`
     : `<div class="empty"><strong>No photos yet</strong>Everyone on the trip can add photos here. Each one shows who took it, and they’re grouped by the day they were taken.</div>`);
+  // selected look
+  if (albumSel) box.querySelectorAll('.aph').forEach(b => { const p = list[+b.dataset.k]; b.classList.add('picking'); b.classList.toggle('picked', albumSel.has(p.id)); b.setAttribute('aria-pressed', albumSel.has(p.id)); });
+  box.querySelectorAll('[data-fold]').forEach(b => b.onclick = () => { albumFolder = b.dataset.fold; renderAlbum(); });
+  $('#fNew').onclick = () => newFolder();
+  const rn = $('#fRename'); if (rn) rn.onclick = async () => { const name = (prompt('Rename folder', cur_f.name) || '').trim().slice(0, 40); if (!name || name === cur_f.name) return;
+    cur_f.name = name; renderAlbum(); const { error } = await sb.from('trip_photo_folders').update({ name }).eq('id', cur_f.id); if (error) { fail(error); reload(); } };
+  const dl = $('#fDelete'); if (dl) dl.onclick = async () => {
+    if (dl.dataset.sure !== '1') { dl.dataset.sure = '1'; dl.textContent = 'Tap again: photos stay in All photos'; setTimeout(() => { if (dl.isConnected) { dl.dataset.sure = ''; dl.textContent = 'Delete folder'; } }, 4000); return; }
+    const { error } = await sb.from('trip_photo_folders').delete().eq('id', cur_f.id); if (error) return fail(error);
+    folders = folders.filter(f => f.id !== cur_f.id); album.forEach(p => { if (p.folder_id === cur_f.id) p.folder_id = null; }); albumFolder = 'all'; renderAlbum(); toast(`Deleted “${cur_f.name}”. Its photos are still in All photos.`); };
+  const ss = $('#selStart'); if (ss) ss.onclick = () => { albumSel = new Set(); renderAlbum(); };
+  const sd = $('#selDone'); if (sd) sd.onclick = () => { albumSel = null; renderAlbum(); };
+  const sa = $('#selAll'); if (sa) sa.onclick = () => { list.forEach(p => albumSel.add(p.id)); renderAlbum(); };
+  const sm = $('#selMove'); if (sm) sm.onclick = () => folderMenu(sm, [...albumSel]);
   box.querySelectorAll('[data-who]').forEach(b => b.onclick = () => { albumWho = b.dataset.who; renderAlbum(); });
-  box.querySelectorAll('.aph').forEach(b => b.onclick = () => openLight(+b.dataset.k));
+  box.querySelectorAll('.aph').forEach(b => b.onclick = () => { if (albumSel) { const id = list[+b.dataset.k].id; albumSel.has(id) ? albumSel.delete(id) : albumSel.add(id); renderAlbum(); } else openLight(+b.dataset.k); });
   const ths = [...box.querySelectorAll('[data-th]')];
   if (ths.length) { const urls = await signUrls(ths.map(x => x.dataset.th), 'album'); ths.forEach(x => { if (urls[x.dataset.th]) x.style.backgroundImage = `url("${urls[x.dataset.th]}")`; }); }
 }
@@ -1680,7 +1713,8 @@ $('#albumIn').onchange = async e => {
         const up = await sb.storage.from('album').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' });
         if (up.error) throw up.error;
       }
-      const { error } = await sb.from('trip_photos').insert({ trip_id: t.id, user_id: me.id, path: base + '.jpg', thumb: base + '_t.jpg', taken_at: taken.toISOString(), day: dayOf(taken) });
+      const fid = albumFolder !== 'all' && albumFolder !== 'none' && folders.some(x => x.id === albumFolder) ? albumFolder : null;
+      const { error } = await sb.from('trip_photos').insert({ trip_id: t.id, user_id: me.id, path: base + '.jpg', thumb: base + '_t.jpg', taken_at: taken.toISOString(), day: dayOf(taken), ...(fid ? { folder_id: fid } : {}) });
       if (error) throw error;
       ok++;
     } catch (err) { toast(`Couldn’t add ${f.name}: ${err.message || 'try another photo'}`); await new Promise(r => setTimeout(r, 1800)); }
@@ -1698,6 +1732,9 @@ async function openLight(k) {
   $('#lbCap').value = p.caption || ''; $('#lbCap').readOnly = !own; $('#lbCap').placeholder = own ? 'Add a caption…' : '';
   $('#lbCap').hidden = !own && !p.caption;
   $('#lbDel').hidden = !(own || boss);
+  const fsel = $('#lbFolder'), fs = folders.filter(f => f.trip_id === cur()?.id).sort((a, b) => a.name.localeCompare(b.name));
+  fsel.innerHTML = `<option value="">Not in a folder</option>${fs.map(f => `<option value="${esc(f.id)}">📁 ${esc(f.name)}</option>`).join('')}<option value="__new">＋ New folder…</option>`;
+  fsel.value = p.folder_id && fs.some(f => f.id === p.folder_id) ? p.folder_id : '';
   const img = $('#lbImg'); img.classList.add('loading');
   const [u, th] = [(await signUrls([p.path], 'album'))[p.path], (await signUrls([p.thumb || p.path], 'album'))[p.thumb || p.path]];
   if (lightIdx !== k) return;
@@ -1705,6 +1742,38 @@ async function openLight(k) {
   const dl = await sb.storage.from('album').createSignedUrl(p.path, 3600, { download: `waypoint-${(p.taken_at || '').slice(0, 10)}-${personName(p.user_id).split(' ')[0]}.jpg` });
   $('#lbDl').href = dl.data?.signedUrl || u;
   [lightList[k + 1], lightList[k - 1]].forEach(n => n && signUrls([n.path], 'album').then(m => { new Image().src = m[n.path]; }));   // preload neighbours
+}
+$('#lbFolder').onchange = async e => { const p = lightList[lightIdx]; if (!p) return; let v = e.target.value;
+  if (v === '__new') { const f = await newFolder(true); if (!f) { e.target.value = p.folder_id || ''; return; } v = f.id; }
+  await movePhotos([p.id], v || null); openLight(lightIdx); };
+// folders: make one, show a menu of them, move photos
+async function newFolder(quiet) {
+  const t = cur(), name = (prompt('Name the folder (e.g. “Christmas Day”, “Best of”, “Food”)') || '').trim().slice(0, 40); if (!name) return null;
+  if (folders.some(f => f.trip_id === t.id && f.name.toLowerCase() === name.toLowerCase())) { toast(`There’s already a folder called “${name}”`); return null; }
+  const f = { id: uuid(), trip_id: t.id, name, created_by: me.id, created_at: new Date().toISOString() };
+  const { error } = await sb.from('trip_photo_folders').insert({ id: f.id, trip_id: t.id, name, created_by: me.id }); if (error) { fail(error); return null; }
+  folders.push(f); if (!quiet) { albumFolder = f.id; renderAlbum(); toast(`Made “${name}”. Add photos here, or select some from All photos to move in.`); }
+  return f;
+}
+function folderMenu(anchor, ids) {
+  const t = cur(), m = $('#payMenu'), fs = folders.filter(f => f.trip_id === t.id).sort((a, b) => a.name.localeCompare(b.name));
+  m.innerHTML = `<p>Move ${ids.length} photo${ids.length == 1 ? '' : 's'} to…</p>` + fs.map(f => `<button class="pm" data-mv="${esc(f.id)}">📁 ${esc(f.name)}</button>`).join('')
+    + `<button class="pm" data-mv="__new">＋ New folder…</button><button class="pm clear" data-mv="">Take out of folders</button>`;
+  m.hidden = false; const r = anchor.getBoundingClientRect(), mh = m.offsetHeight, mw = m.offsetWidth;
+  m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.left)) + 'px'; m.style.top = (r.bottom + 6 + mh > innerHeight - 8 ? Math.max(8, r.top - mh - 6) : r.bottom + 6) + 'px';
+  m.querySelectorAll('[data-mv]').forEach(b => b.onclick = async () => { m.hidden = true; let v = b.dataset.mv;
+    if (v === '__new') { const f = await newFolder(true); if (!f) return; v = f.id; }
+    await movePhotos(ids, v || null); albumSel = null; if (v) albumFolder = v; renderAlbum(); });
+  m.querySelector('button')?.focus();
+}
+async function movePhotos(ids, folderId) {
+  const ps = album.filter(p => ids.includes(p.id)), was = ps.map(p => [p, p.folder_id]);
+  ps.forEach(p => p.folder_id = folderId); render(); if (!$('#albumOv').hidden) renderAlbum();
+  let error = null;
+  for (const id of ids) { if (error) break; ({ error } = await sb.from('trip_photos').update({ folder_id: folderId }).eq('id', id)); }   // one at a time so it also works offline
+  if (error) { was.forEach(([p, f]) => p.folder_id = f); renderAlbum(); return fail(error); }
+  const f = folders.find(x => x.id === folderId);
+  toast(f ? `Moved ${ids.length} photo${ids.length == 1 ? '' : 's'} to “${f.name}”` : `Took ${ids.length} photo${ids.length == 1 ? '' : 's'} out of folders`);
 }
 function closeLight() { stopSlides(); $('#lightbox').hidden = true; lightIdx = -1; }
 const stepLight = d => { if (!lightList.length) return; openLight((lightIdx + d + lightList.length) % lightList.length); };
@@ -2016,7 +2085,7 @@ function renderPlans() {
   const its = items.filter(i => i.trip === t.id), days = daysOf(t), td = today();
   const w = canEdit(t);
   const row = i => { const pu = photoUrl(i.photo); return `<div class="prow${i.done ? ' done' : ''}" style="${tcol(i.type)}">
-    <button class="pchk" data-chk="${esc(i.id)}" role="checkbox" aria-checked="${!!i.done}" aria-label="${i.done ? 'Mark not done' : 'Mark done'}: ${esc(i.title)}"${w ? '' : ' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button class="pchk" data-chk="${esc(i.id)}" role="checkbox" aria-checked="${!!i.done}" aria-label="${i.done ? 'Mark not done' : 'Mark done'}: ${esc(i.title)}"${canCheck(t) ? '' : ' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="pmain" data-id="${esc(i.id)}"><span class="pt">${i.start ? esc(t12(i.start)) : ''}</span><span class="pi">${svg(i.type)}</span><span class="pn">${payBadge(i)}${esc(i.title)}</span></button>
     ${w ? `<button class="pcam${pu ? ' has' : ''}" data-cam="${esc(i.id)}" aria-label="${pu ? 'Change' : 'Add'} photo for ${esc(i.title)}"${pu ? ` style="background-image:url(&quot;${esc(pu)}&quot;)"` : ''}>${pu ? '' : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/></svg>'}</button>` : '<span></span>'}</div>`; };
   let html = '';
@@ -2599,7 +2668,7 @@ function passengers(t) {
   }
   return list;
 }
-const roleLabel = r => r === 'owner' ? 'Organizer' : r === 'editor' ? 'Can edit' : 'Can view';
+const roleLabel = r => r === 'owner' ? 'Organizer' : r === 'editor' ? 'Can edit' : r === 'checker' ? 'Can check off' : 'Can view';
 function paxStrip(t) {
   const list = passengers(t);
   return `<div class="pax">${list.map(x => `<span class="paxp${x.joined ? '' : ' pending'}" title="${esc(x.name || x.email)} · ${roleLabel(x.role)}${x.joined ? '' : ' · invited'}">${avatar(x.name || x.email, x.key)}<span class="pn">${esc(x.name ? x.name.split(' ')[0] : x.email.split('@')[0])}</span></span>`).join('')}<button class="hbtn sm" id="paxBtn">${isOwner(t) ? '+ Invite' : 'Passengers'}</button></div>`;
@@ -2612,9 +2681,10 @@ function renderShare(t, invited) {
   const box = $('#shareBox'); if (!t) return;
   const own = isOwner(t), list = passengers(t);
   $('#paxH').textContent = 'Passengers · ' + t.name;
-  let html = `<div class="plist">${list.map(x => `<div class="mem">${avatar(x.name || x.email, x.key)}<span class="mx"><strong>${esc(x.name || x.email)}${x.key === me.email || x.email === me.email ? ' (you)' : ''}</strong><em>${x.joined ? (x.name ? esc(x.email) : '') : 'Invited · hasn’t joined yet'}</em></span>${own && x.role !== 'owner' ? `<select data-role="${esc(x.email)}" aria-label="Access for ${esc(x.email)}"><option value="viewer"${x.role === 'viewer' ? ' selected' : ''}>Can view</option><option value="editor"${x.role === 'editor' ? ' selected' : ''}>Can edit</option></select>${x.joined ? '' : `<button class="ghost sm" type="button" data-resend="${esc(x.email)}">Invite text</button>`}<button class="ghost sm" type="button" data-rm="${esc(x.email)}" aria-label="Remove ${esc(x.email)}">Remove</button>` : `<span class="rl">${roleLabel(x.role)}</span>`}</div>`).join('')}</div>`;
+  let html = `<div class="plist">${list.map(x => `<div class="mem">${avatar(x.name || x.email, x.key)}<span class="mx"><strong>${esc(x.name || x.email)}${x.key === me.email || x.email === me.email ? ' (you)' : ''}</strong><em>${x.joined ? (x.name ? esc(x.email) : '') : 'Invited · hasn’t joined yet'}</em></span>${own && x.role !== 'owner' ? `<select data-role="${esc(x.email)}" aria-label="Access for ${esc(x.email)}"><option value="viewer"${x.role === 'viewer' ? ' selected' : ''}>Can view</option><option value="checker"${x.role === 'checker' ? ' selected' : ''}>Can check off</option><option value="editor"${x.role === 'editor' ? ' selected' : ''}>Can edit</option></select>${x.joined ? '' : `<button class="ghost sm" type="button" data-resend="${esc(x.email)}">Invite text</button>`}<button class="ghost sm" type="button" data-rm="${esc(x.email)}" aria-label="Remove ${esc(x.email)}">Remove</button>` : `<span class="rl">${roleLabel(x.role)}</span>`}</div>`).join('')}</div>`;
   if (own) html += `<h3>Invite a passenger</h3><p class="tag" style="margin:0;white-space:normal">Add their email. When they create a Waypoint account with that email, this trip shows up for them. Editors can add and change plans.</p>
-    <form class="addmem" id="addMem"><input type="email" name="email" required placeholder="friend@example.com" aria-label="Passenger email"><select name="role" aria-label="Access"><option value="editor">Can edit</option><option value="viewer">Can view</option></select><button class="primary" type="submit">Invite</button></form>`;
+    <form class="addmem" id="addMem"><input type="email" name="email" required placeholder="friend@example.com" aria-label="Passenger email"><select name="role" aria-label="Access"><option value="editor">Can edit</option><option value="checker">Can check off</option><option value="viewer">Can view</option></select><button class="primary" type="submit">Invite</button></form>
+    <dl class="acchelp"><div><dt>Can view</dt><dd>See everything, vote, add photos, documents and list items</dd></div><div><dt>Can check off</dt><dd>All of that, plus tick plans off as done</dd></div><div><dt>Can edit</dt><dd>Change the itinerary, bookings and trip settings</dd></div><div><dt>Organizer (you)</dt><dd>Everything, including who’s on the trip and their access</dd></div></dl>`;
   else html += `<p class="tag" style="white-space:normal">Only the organizer can invite passengers.</p>`;
   if (invited) html += `<div class="invite" id="inviteBox"><h3>Send ${esc(invited)} their invite</h3><textarea readonly id="inviteMsg" rows="6">${esc(inviteText(t, invited))}</textarea>
     <div class="acts"><button class="primary" type="button" id="copyInvite">Copy message</button><a class="ghost btnlink" href="mailto:${encodeURIComponent(invited)}?subject=${encodeURIComponent('Join ' + t.name + ' on Waypoint')}&body=${encodeURIComponent(inviteText(t, invited))}">Open in email</a><a class="ghost btnlink" href="sms:?&body=${encodeURIComponent(inviteText(t, invited))}">Text it</a></div></div>`;
