@@ -3,7 +3,7 @@
 // - Libraries, fonts, plan photos and profile pictures: saved after the first load.
 // - Map tiles you've looked at: saved (capped), so maps you've seen still draw.
 // - Supabase data and auth requests are never touched here; the app keeps its own saved copy.
-const SHELL = 'wp-shell-v5', MEDIA = 'wp-media-v1', TILES = 'wp-tiles-v1';
+const SHELL = 'wp-shell-v6', MEDIA = 'wp-media-v1', TILES = 'wp-tiles-v1';
 const APP_FILES = ['./', 'index.html', 'app.js', 'styles.css', 'config.js', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'manifest.webmanifest'];
 const LIBS = [
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js',
