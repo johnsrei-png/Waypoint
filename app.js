@@ -670,7 +670,7 @@ function render() {
   app.innerHTML = arcBar + (focus ? '' : `<section class="hero${cov ? ' cover' : ''}"${cov ? ` style="--cover:url(&quot;${esc(cov)}&quot;)"` : ''}>${cov ? '' : route}<div class="in hero-in">
       <div class="htxt">${cd ? `<p class="cdown${cd.live ? ' live' : ''}">${cd.text}</p>` : ''}${t.place ? `<p class="where"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c-4 0-7 3-7 7 0 5 7 13 7 13s7-8 7-13c0-4-3-7-7-7z" fill="currentColor"/><circle cx="12" cy="9" r="2.6" fill="var(--hero)"/></svg>${esc(t.place)}</p>` : ''}<h1>${esc(t.name)}</h1>
         <p class="when">${fmt(t.start,{weekday:'short',month:'long',day:'numeric'})} – ${fmt(t.end,{weekday:'short',month:'long',day:'numeric',year:'numeric'})}</p>
-        <div class="hacts">${w ? `<button class="hbtn" id="editTrip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Trip settings</button>` : ''}${role}</div>${paxStrip(t)}</div>
+        <div class="hacts">${today() >= t.start && items.some(i => i.trip === t.id && i.done) || album.some(p => p.trip_id === t.id) ? `<button class="hbtn wrapbtn" id="openWrap">🎬 ${today() > t.end || t.archived ? 'Trip Wrapped' : 'Wrapped so far'}</button>` : ''}${w ? `<button class="hbtn" id="editTrip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>Trip settings</button>` : ''}${role}</div>${paxStrip(t)}</div>
       <div class="stats">${stats}</div></div></section>`) + `
     <nav class="days${focus ? ' hide' : ''}" aria-label="Days"><div class="in days-in">${strip}</div></nav>
     <div class="in layout${focus ? ' wide' + (view === 'today' ? ' todaylay' : '') : ''}"><aside class="side" aria-label="Days">${side}</aside><div class="mainc">${body}</div></div>`;
@@ -694,6 +694,7 @@ function render() {
   const sp = $('#statPlans'); if (sp) sp.onclick = openPlans;
   const sb2 = $('#statBook'); if (sb2) sb2.onclick = () => openBookings();
   const sd = $('#statDocs'); if (sd) sd.onclick = () => openDocs();
+  const ow = $('#openWrap'); if (ow) ow.onclick = () => openWrap(t);
   if (!$('#docsOv').hidden) renderDocs();
   const sa = $('#statAlbum'); if (sa) sa.onclick = openAlbum;
   const sl = $('#statLists'); if (sl) sl.onclick = () => openLists();
@@ -2054,7 +2055,7 @@ function renderGlobeList() {
   $('#globeStats').innerHTML = `<div class="gstat"><b>${vis.size}</b><span>countr${vis.size == 1 ? 'y' : 'ies'}</span></div><div class="gstat"><b>${past.length}</b><span>trip${past.length == 1 ? '' : 's'} taken</span></div><div class="gstat"><b>${daysAway}</b><span>days away</span></div><div class="gstat"><b>${pct}%</b><span>of the world</span></div>`;
   const row = t => { const g = tripPlaces(t), ph = album.filter(p => p.trip_id === t.id).length, n = items.filter(i => i.trip === t.id && i.day).length, w = canEdit(t);
     return `<div class="gtrip${gState.sel === t.id ? ' sel' : ''}${t.archived ? ' arc' : ''}" data-gtrip="${esc(t.id)}"><button class="gtmain" data-fly="${esc(t.id)}"><b>${esc(t.name)}</b><em>${fmt(t.start, {month:'short', day:'numeric', year:'numeric'})} – ${fmt(t.end, {month:'short', day:'numeric'})}${g.countries.length ? ' · ' + esc(g.countries.join(', ')) : ''}</em><em>${n} plans${ph ? ` · ${ph} photos` : ''}${t.archived ? ' · archived' : ''}</em></button>
-      <div class="gtacts"><button class="ghost sm" data-gopen="${esc(t.id)}">Open</button>${w ? `<button class="ghost sm" data-garc="${esc(t.id)}">${t.archived ? 'Restore' : 'Archive'}</button>` : ''}</div></div>`; };
+      <div class="gtacts">${isPast(t) ? `<button class="ghost sm" data-gwrap="${esc(t.id)}">🎬 Wrapped</button>` : ''}<button class="ghost sm" data-gopen="${esc(t.id)}">Open</button>${w ? `<button class="ghost sm" data-garc="${esc(t.id)}">${t.archived ? 'Restore' : 'Archive'}</button>` : ''}</div></div>`; };
   const mine = !v.person, fromTrips = n => past.some(t => tripPlaces(t).countries.includes(n));
   const manual = (mine ? (me.visited || []) : (v.person.visited || [])).filter(n => !fromTrips(n)).sort();
   const fn = v.person ? v.person.name.split(' ')[0] : '';
@@ -2065,6 +2066,7 @@ function renderGlobeList() {
     <p class="tag" style="white-space:normal;margin-top:6px">Tap any country on the globe, or type one above, to mark places you went before Waypoint. Small islands show as dots. People you share a trip with can see your map.</p>` : `<p class="tag" style="white-space:normal;margin-top:6px">This is ${esc(fn)}’s map. Only ${esc(fn)} can change it.</p>`}`;
   L.querySelectorAll('[data-fly]').forEach(b => b.onclick = () => { const t = trips.find(x => x.id === b.dataset.fly); gState.sel = t.id; renderGlobeList(); flyTo(tripPlaces(t).center); });
   L.querySelectorAll('[data-flyc]').forEach(b => b.onclick = () => { const f = geo.feats.find(f => f.properties.name === b.dataset.flyc); if (f) flyTo(f.c); });
+  L.querySelectorAll('[data-gwrap]').forEach(b => b.onclick = () => openWrap(trips.find(x => x.id === b.dataset.gwrap)));
   L.querySelectorAll('[data-gopen]').forEach(b => b.onclick = () => { const t = trips.find(x => x.id === b.dataset.gopen); curId = t.id; openArchived = !!t.archived; view = null; closeGlobe(); render(); window.scrollTo({ top: 0 }); });
   L.querySelectorAll('[data-garc]').forEach(b => b.onclick = () => { const t = trips.find(x => x.id === b.dataset.garc); setArchived(t, !t.archived).then(() => { renderGlobeList(); drawGlobe(); }); });
   L.querySelectorAll('[data-unvisit]').forEach(b => b.onclick = () => toggleVisited(b.dataset.unvisit));
@@ -2390,6 +2392,113 @@ async function pushOff(quiet) {
 // keep the saved subscription in step if the phone renewed it
 async function pushRefresh() { try { const sub = await pushSub(); if (!sub || !me) return; const j = sub.toJSON();
   await sb.from('push_subscriptions').upsert({ user_id: me.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, ua: navigator.userAgent.slice(0, 200) }, { onConflict: 'endpoint' }); } catch (e) {} }
+
+// ── Trip Wrapped: a story-style recap (tap to go on, hold to pause) ──
+let wrap = null;
+function wrapStats(t) {
+  const days = daysOf(t), its = items.filter(i => i.trip === t.id && i.day), done = its.filter(i => i.done).sort((a, b) => a.day.localeCompare(b.day) || byPos(a, b));
+  const photos = album.filter(p => p.trip_id === t.id).sort((a, b) => String(a.taken_at || a.created_at).localeCompare(String(b.taken_at || b.created_at)));
+  // distance between the places you ticked off each day, from and back to where you stayed
+  let km = 0; const perDay = {};
+  for (const d of days) {
+    const stops = done.filter(i => i.day === d && i.lat != null && i.type !== 'flight'); if (!stops.length) continue;
+    const mb = morningBase(t, d), nb = nightBase(t, d), path = [...(mb?.lat != null ? [mb] : []), ...stops, ...(nb?.lat != null ? [nb] : [])];
+    let k = 0; for (let n = 1; n < path.length; n++) k += hav(path[n - 1], path[n]); km += k; perDay[d] = k;
+  }
+  const byType = {}; for (const i of done) byType[tkey(i.type)] = (byType[tkey(i.type)] || 0) + 1;
+  const types = Object.entries(byType).filter(([k]) => k !== 'flight' && k !== 'stay').sort((a, b) => b[1] - a[1]);
+  const dayCount = d => done.filter(i => i.day === d).length, busiest = [...days].sort((a, b) => dayCount(b) - dayCount(a))[0];
+  const photoDay = [...days].sort((a, b) => photos.filter(p => p.day === b).length - photos.filter(p => p.day === a).length)[0];
+  const timed = done.filter(i => i.start && i.type !== 'flight' && i.type !== 'stay');
+  const early = [...timed].sort((a, b) => a.start.localeCompare(b.start))[0], late = [...timed].sort((a, b) => (b.end || b.start).localeCompare(a.end || a.start))[0];
+  const shooters = Object.entries(photos.reduce((m, p) => (m[p.user_id] = (m[p.user_id] || 0) + 1, m), {})).sort((a, b) => b[1] - a[1]);
+  const decided = polls.filter(p => p.trip_id === t.id && p.closed).map(p => { const os = pollOpts.filter(o => o.poll_id === p.id);
+    const win = p.kind === 'rank' ? rankResults(p).leaders : (() => { const n = o => votes.filter(v => v.option_id === o.id).length, top = Math.max(0, ...os.map(n)); return top ? os.filter(o => n(o) === top) : []; })();
+    return win.length === 1 ? { q: p.question, a: win[0].label } : null; }).filter(Boolean);
+  const spent = done.reduce((s, i) => s + (parseFloat(i.cost) || 0), 0);
+  const places = [...new Set(done.filter(i => i.type !== 'flight').map(i => i.title))];
+  const countries = tripPlacesSafe(t);
+  return { days, its, done, photos, km, perDay, types, busiest, busiestN: dayCount(busiest), photoDay, photoDayN: photos.filter(p => p.day === photoDay).length, early, late, shooters, decided, spent, places, countries };
+}
+function tripPlacesSafe(t) { try { return geo ? tripPlaces(t).countries : []; } catch (e) { return []; } }
+const WTHEMES = ['#0019a8,#6f86ff', '#dc241f,#ff8a65', '#0b6e4f,#2ec4b6', '#5b2bb5,#c084fc', '#111827,#475569', '#b45309,#fbbf24', '#be185d,#f472b6', '#0369a1,#38bdf8'];
+async function openWrap(t) {
+  if (!t) return;
+  const S = wrapStats(t), first = (me.name || '').split(' ')[0];
+  const picks = S.photos.length > 24 ? S.photos.filter((_, k) => k % Math.ceil(S.photos.length / 24) === 0).slice(0, 24) : S.photos;
+  const pct = S.its.length ? Math.round(S.done.length / S.its.length * 100) : 0, finished = today() > t.end || t.archived;
+  const nm = uid => (uid === me.id ? 'You' : personName(uid).split(' ')[0]);
+  const slides = [];
+  const add = (html, o = {}) => slides.push({ html, dur: o.dur || 6500, bg: o.bg, photos: o.photos, show: o.show });
+  add(`<div class="wbig"><p class="wkick">${finished ? 'Your trip, wrapped' : 'Your trip so far'}</p><h1>${esc(t.name)}</h1><p class="wsub">${fmt(t.start, { month: 'long', day: 'numeric' })} – ${fmt(t.end, { month: 'long', day: 'numeric', year: 'numeric' })}${t.place ? ' · ' + esc(t.place) : ''}</p></div>`, { bg: t.cover ? `url("${photoUrl(t.cover)}")` : null, dur: 5000 });
+  add(`<div class="wbig"><p class="wkick">${S.days.length} days of adventure</p><div class="wring" style="--p:${pct}"><b>${S.done.length}</b><span>of ${S.its.length} plans</span></div><h2>You ticked off <em>${pct}%</em> of the plan</h2>${pct >= 90 ? '<p class="wsub">Overachievers. Every last one.</p>' : pct >= 60 ? '<p class="wsub">Not bad at all.</p>' : '<p class="wsub">Some things are better left for next time.</p>'}</div>`);
+  if (S.km > 1) add(`<div class="wbig"><p class="wkick">On the move</p><h1 class="wnum" data-count="${(S.km * 0.621371).toFixed(1)}">0</h1><h2>miles between your stops</h2><p class="wsub">Between the places you ticked off, as the crow flies${S.perDay[Object.keys(S.perDay).sort((a, b) => S.perDay[b] - S.perDay[a])[0]] ? `. Longest day: ${fmt(Object.keys(S.perDay).sort((a, b) => S.perDay[b] - S.perDay[a])[0], { weekday: 'long', month: 'short', day: 'numeric' })}` : ''}.</p></div>`);
+  if (S.types.length) { const top = S.types[0][1];
+    add(`<div class="wbig"><p class="wkick">What you got up to</p><h2>Mostly <em>${esc(ty(S.types[0][0]).label.toLowerCase())}</em></h2><div class="wbarsl">${S.types.slice(0, 5).map(([k, n], i) => `<div class="wbr" style="--w:${Math.round(n / top * 100)}%;--d:${i * 0.15}s"><span class="wbi" style="${tcol(k)}">${svg(k)}</span><b>${esc(ty(k).label)}</b><i></i><em>${n}</em></div>`).join('')}</div></div>`); }
+  if (S.busiestN > 1) add(`<div class="wbig"><p class="wkick">Your busiest day</p><h1>${fmt(S.busiest, { weekday: 'long' })}</h1><h2>${fmt(S.busiest, { month: 'long', day: 'numeric' })} · ${S.busiestN} things done</h2><ul class="wlist">${S.done.filter(i => i.day === S.busiest).slice(0, 7).map(i => `<li><span style="${tcol(i.type)}">${svg(i.type)}</span>${esc(i.title)}</li>`).join('')}</ul></div>`);
+  if (S.early && S.late && S.early.id === S.late.id) S.late = null;
+  if (S.early || S.late) add(`<div class="wbig wtwo">${S.early ? `<div><p class="wkick">Earliest start</p><h1>${esc(t12(S.early.start))}</h1><p class="wsub">${esc(S.early.title)}<br>${fmt(S.early.day, { weekday: 'short', month: 'short', day: 'numeric' })}</p></div>` : ''}${S.late ? `<div><p class="wkick">Latest night</p><h1>${esc(t12(S.late.end || S.late.start))}</h1><p class="wsub">${esc(S.late.title)}<br>${fmt(S.late.day, { weekday: 'short', month: 'short', day: 'numeric' })}</p></div>` : ''}</div>`);
+  if (S.decided.length) add(`<div class="wbig"><p class="wkick">The group has spoken</p>${S.decided.slice(0, 3).map(d => `<div class="wvote"><span>${esc(d.q)}</span><b>🏆 ${esc(d.a)}</b></div>`).join('')}</div>`);
+  if (S.spent > 0) add(`<div class="wbig"><p class="wkick">Money well spent</p><h1 class="wnum" data-count="${Math.round(S.spent)}" data-pre="${esc(t.cur || '£')}">0</h1><h2>on the plans you did</h2><p class="wsub">That’s the costs you added to plans, not the flights and hotel.</p></div>`);
+  if (S.photos.length) {
+    add(`<div class="wbig"><p class="wkick">Snap happy</p><h1 class="wnum" data-count="${S.photos.length}">0</h1><h2>photos in the album</h2><div class="wshooters">${S.shooters.slice(0, 4).map(([u, n], i) => `<div class="wsh${i === 0 ? ' top' : ''}">${avatar(personName(u), pkey(u))}<b>${esc(nm(u))}</b><em>${n}</em>${i === 0 ? '<span class="wcrown">📸 Trip photographer</span>' : ''}</div>`).join('')}</div></div>`);
+    if (S.photoDayN > 2) add(`<div class="wbig"><p class="wkick">Most photographed day</p><h1>${fmt(S.photoDay, { weekday: 'long' })}</h1><h2>${fmt(S.photoDay, { month: 'long', day: 'numeric' })} · ${S.photoDayN} photos${t.titles?.[S.photoDay] ? `<br><span class="wsub">${esc(t.titles[S.photoDay])}</span>` : ''}</h2><div class="wcollage">${S.photos.filter(p => p.day === S.photoDay).slice(0, 6).map(p => `<span data-wph="${esc(p.thumb || p.path)}"></span>`).join('')}</div></div>`);
+    add(`<div class="wshow" id="wShow"></div><div class="wshowcap"><p class="wkick">The highlight reel</p></div>`, { dur: Math.min(42000, Math.max(9000, picks.length * 2600)), photos: picks });
+  }
+  add(`<div class="wbig wscroll"><p class="wkick">Everything you did</p><h2>${S.done.length} plan${S.done.length == 1 ? '' : 's'} ticked off</h2><div class="wdone">${S.days.filter(d => S.done.some(i => i.day === d)).map(d => `<section><h3>${fmt(d, { weekday: 'short', month: 'short', day: 'numeric' })}</h3>${S.done.filter(i => i.day === d).map(i => `<p><span style="${tcol(i.type)}">✓</span>${esc(i.title)}</p>`).join('')}</section>`).join('') || '<p class="wsub">Tick plans off as you go and they’ll show up here.</p>'}</div></div>`, { dur: 14000 });
+  add(`<div class="wbig"><p class="wkick">${finished ? 'That’s a wrap' : 'To be continued…'}</p><h1>${esc(t.place || t.name)}</h1><p class="wsub">${S.days.length} days · ${S.done.length} things done · ${S.photos.length} photos${S.countries.length ? ` · ${S.countries.length} countr${S.countries.length == 1 ? 'y' : 'ies'}` : ''}</p>
+    <p class="wsub">${finished ? `Thanks for an amazing trip${first ? ', ' + esc(first) : ''}. Where next?` : 'Keep ticking things off. This updates as you go.'}</p>
+    <div class="wacts"><button class="wcta" id="wAgain">↻ Watch again</button>${navigator.share ? '<button class="wcta ghost" id="wShare">Share</button>' : ''}<button class="wcta ghost" id="wGlobe">🌍 My travels</button></div></div>`, { dur: 60000 });
+  // sign the photo links once, up front
+  const need = [...new Set([...picks.map(p => p.path), ...S.photos.filter(p => p.day === S.photoDay).slice(0, 6).map(p => p.thumb || p.path)])];
+  const urls = need.length && navigator.onLine ? await signUrls(need, 'album').catch(() => ({})) : {};
+  wrap = { t, S, slides, k: 0, urls, timer: null, paused: false, started: 0, left: 0 };
+  $('#wTitle').textContent = `🎬 ${t.name}`;
+  $('#wBars').innerHTML = slides.map(() => '<span><i></i></span>').join('');
+  $('#wrapOv').hidden = false; document.body.classList.add('ovopen');
+  wrapGo(0);
+}
+function wrapGo(k) {
+  const W = wrap; if (!W) return; clearTimeout(W.timer); clearInterval(W.showTimer);
+  if (k < 0) k = 0; if (k >= W.slides.length) return closeWrap();
+  W.k = k; const s = W.slides[k], st = $('#wStage');
+  st.style.setProperty('--wbg', s.bg || `linear-gradient(155deg,${WTHEMES[k % WTHEMES.length]})`);
+  st.classList.toggle('wcover', !!s.bg);
+  st.innerHTML = `<div class="wslide">${s.html}</div>`;
+  [...$('#wBars').children].forEach((b, n) => { b.className = n < k ? 'done' : n === k ? 'now' : ''; b.firstChild.style.animationDuration = s.dur + 'ms'; });
+  // little touches: counting numbers, photos
+  st.querySelectorAll('[data-count]').forEach(el => { const end = parseFloat(el.dataset.count), pre = el.dataset.pre || '', dec = String(el.dataset.count).includes('.') ? 1 : 0, t0 = performance.now();
+    const step = now => { const f = Math.min(1, (now - t0) / 1400), v = end * (1 - Math.pow(1 - f, 3)); el.textContent = pre + v.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec }); if (f < 1 && wrap?.k === k) requestAnimationFrame(step); };
+    matchMedia('(prefers-reduced-motion: reduce)').matches ? (el.textContent = pre + end.toLocaleString()) : requestAnimationFrame(step); });
+  st.querySelectorAll('[data-wph]').forEach(el => { const u = W.urls[el.dataset.wph]; if (u) el.style.backgroundImage = `url("${u}")`; });
+  if (s.photos) { const box = $('#wShow'), ps = s.photos.filter(p => W.urls[p.path]); let n = 0;
+    const show = () => { if (!ps.length) { box.innerHTML = '<p class="wsub" style="padding:40px">Photos need a connection to play.</p>'; return; }
+      const p = ps[n % ps.length], el = document.createElement('div'); el.className = 'wph' + (n % 2 ? ' alt' : ''); el.style.backgroundImage = `url("${W.urls[p.path]}")`;
+      el.innerHTML = `<span class="wphcap">${avatar(personName(p.user_id), pkey(p.user_id), ' sm')}${p.caption ? esc(p.caption) : esc(fmt(p.day || W.t.start, { weekday: 'short', month: 'short', day: 'numeric' }))}</span>`;
+      box.appendChild(el); requestAnimationFrame(() => el.classList.add('in')); [...box.children].slice(0, -2).forEach(x => x.remove()); n++; };
+    show(); W.showTimer = setInterval(() => { if (!W.paused) show(); }, 2600); }
+  const a = $('#wAgain'); if (a) a.onclick = e => { e.stopPropagation(); wrapGo(0); };
+  const sh = $('#wShare'); if (sh) sh.onclick = e => { e.stopPropagation(); const S = W.S;
+    navigator.share({ title: `${W.t.name}: Wrapped`, text: `${W.t.name} 🎬\n${S.days.length} days · ${S.done.length} things done${S.km > 1 ? ` · ${(S.km * 0.621371).toFixed(0)} miles` : ''} · ${S.photos.length} photos${S.decided[0] ? `\n🏆 ${S.decided[0].q} ${S.decided[0].a}` : ''}\nPlanned with Waypoint` }).catch(() => {}); };
+  const g = $('#wGlobe'); if (g) g.onclick = e => { e.stopPropagation(); closeWrap(); openGlobe(); };
+  W.started = performance.now(); W.left = s.dur; W.paused = false; $('#wPause').textContent = '❚❚'; $('#wrapOv').classList.remove('paused');
+  W.timer = setTimeout(() => wrapGo(k + 1), s.dur);
+}
+function wrapPause(on) { const W = wrap; if (!W || W.paused === on) return; W.paused = on; $('#wrapOv').classList.toggle('paused', on); $('#wPause').textContent = on ? '▶' : '❚❚';
+  if (on) { clearTimeout(W.timer); W.left -= performance.now() - W.started; } else { W.started = performance.now(); W.timer = setTimeout(() => wrapGo(W.k + 1), Math.max(300, W.left)); } }
+function closeWrap() { if (wrap) { clearTimeout(wrap.timer); clearInterval(wrap.showTimer); } wrap = null; $('#wrapOv').hidden = true; $('#wStage').innerHTML = '';
+  if ($('#plansOv').hidden && $('#bookOv').hidden && $('#albumOv').hidden && $('#pollsOv').hidden && $('#docsOv').hidden) document.body.classList.remove('ovopen'); }
+$('#wClose').onclick = closeWrap;
+$('#wPause').onclick = () => wrapPause(!wrap?.paused);
+$('#wNext').onclick = () => wrap && wrapGo(wrap.k + 1);
+$('#wPrev').onclick = () => wrap && wrapGo(wrap.k - 1);
+{ let hold = null, held = false; const ov = $('#wrapOv');
+  ov.addEventListener('pointerdown', e => { if (e.target.closest('.wtop, .wcta, .wscroll')) return; held = false; hold = setTimeout(() => { held = true; wrapPause(true); }, 280); });
+  ov.addEventListener('pointerup', () => { clearTimeout(hold); if (held) { wrapPause(false); setTimeout(() => { held = false; }, 0); } });
+  ov.addEventListener('click', e => { if (held) { e.stopPropagation(); e.preventDefault(); } }, true);
+  let sy = null; ov.addEventListener('touchstart', e => { sy = e.touches[0].clientY; }, { passive: true });
+  ov.addEventListener('touchend', e => { if (sy != null && e.changedTouches[0].clientY - sy > 120) closeWrap(); sy = null; }); }
+document.addEventListener('keydown', e => { if (!wrap) return; if (e.key === 'Escape') { closeWrap(); e.stopImmediatePropagation(); } else if (e.key === 'ArrowRight') wrapGo(wrap.k + 1); else if (e.key === 'ArrowLeft') wrapGo(wrap.k - 1); else if (e.key === ' ') { e.preventDefault(); wrapPause(!wrap.paused); } }, true);
 
 // ── Group votes ─────────────────────────────────────────────────────
 let polls = [], pollOpts = [], votes = [], pollsReady = false, pollDraft = null, pollAdd = {}, optEdit = null;
